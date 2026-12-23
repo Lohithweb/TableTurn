@@ -1,21 +1,18 @@
-import express from "express";
+import { createApp } from "./app";
+import { DatabaseClient } from "./db";
 
-const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+async function start() {
+  const db = await DatabaseClient.create();
+  const app = createApp(db);
 
-app.get("/", (req, res) => {
-  res.send("TableTurn Backend is running");
-});
-
-app.get("/health", (req, res) => {
-  res.status(200).json({
-    status: "success",
-    message: "TableTurn API is healthy"
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on port ${PORT}`);
   });
-});
+}
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server running on port ${PORT}`);
+start().catch((err) => {
+  console.error("Failed to start TableTurn backend:", err);
+  process.exit(1);
 });

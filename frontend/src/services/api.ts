@@ -1,42 +1,84 @@
-import { demoMenu, KITCHENS } from '../mocks/menuData';
-import { ORDER_SOURCES, type OrderService, type OrderReceipt } from '../types/order';
+import type {
+  Dish,
+  Kitchen,
+  OrderReceipt,
+  OrderService,
+} from '../types/order';
 
-let demoSequence = 0;
-const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000'
+).replace(/\/+$/, '');
 
-// MOCK ONLY: runs in the browser; not an HTTP API or a database.
-// Replace this implementation after the real API contract and authentication are agreed.
-// It recomputes fixture prices for the preview. This does not prove server-side security.
+type ApiErrorBody = {
+  error?: {
+    code?: string;
+    message?: string;
+  };
+  message?: string;
+};
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status}).`;
+    try {
+      const errorBody = (await response.json()) as ApiErrorBody;
+      message = errorBody.error?.message || errorBody.message || message;
+    } catch {
+      // Keep generic HTTP error message when response body is not JSON.
+    }
+    throw new Error(message);
+  }
+
+  return (await response.json()) as T;
+}
+
 export const orderService: OrderService = {
-  async getMenu(kitchenId) {
-    await wait(100);
-    if (!KITCHENS.some(kitchen => kitchen.id === kitchenId)) throw new Error('Unknown demo kitchen.');
-    return demoMenu(kitchenId);
+  async getKitchens() {
+    const data = await requestJson<{ kitchens: Kitchen[] }>('/api/kitchens');
+    return data.kitchens;
   },
+
+  async getMenu(kitchenId) {
+    if (!kitchenId.trim()) {
+      throw new Error('Select a valid kitchen.');
+    }
+    const data = await requestJson<{ dishes: Dish[] }>(
+      `/api/kitchens/${encodeURIComponent(kitchenId)}/dishes`
+    );
+    // Display only available dishes returned by the backend.
+    return data.dishes.filter((dish) => dish.available);
+  },
+
   async createOrder(input) {
-    await wait(350);
-    if (!ORDER_SOURCES.some(source => source.value === input.source)) throw new Error('Select a valid source.');
-    if (!KITCHENS.some(kitchen => kitchen.id === input.kitchenId)) throw new Error('Select a valid kitchen.');
-    if (input.items.length === 0) throw new Error('Add at least one item.');
-    const menu = demoMenu(input.kitchenId);
-    const unique = new Set<string>();
-    const items: OrderReceipt['items'] = input.items.map(item => {
-      if (unique.has(item.dishId)) throw new Error('Duplicate dish.');
-      unique.add(item.dishId);
-      const dish = menu.find(d => d.id === item.dishId);
-      if (!dish || !dish.available) throw new Error('A selected item is unavailable.');
-      if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) {
-        throw new Error('Quantity must be a whole number between 1 and 99.');
-      }
-      return {
-        dishId: dish.id, name: dish.name, quantity: item.quantity,
-        unitPricePaise: dish.pricePaise, lineTotalPaise: dish.pricePaise * item.quantity,
-      };
-    });
-    return {
-      orderId: 'DEMO-' + String(++demoSequence).padStart(4, '0'),
-      source: input.source, kitchenId: input.kitchenId,
-      status: 'DEMO_CREATED', items, totalPaise: items.reduce((sum, item) => sum + item.lineTotalPaise, 0),
+    if (!input.items.length) {
+      throw new Error('Add at least one item.');
+    }
+    // Never send client-calculated prices or totals; backend computes them authoritatively.
+    const payload = {
+      source: input.source,
+      kitchenId: input.kitchenId,
+      items: input.items.map((item) => ({
+        dishId: item.dishId,
+        quantity: item.quantity,
+      })),
     };
+    return requestJson<OrderReceipt>('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getOrder(orderId) {
+    return requestJson<OrderReceipt>(
+      `/api/orders/${encodeURIComponent(orderId)}`
+    );
   },
 };
