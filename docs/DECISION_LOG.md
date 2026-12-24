@@ -33,3 +33,15 @@ Ananya confirmed that the correct unique SKU has not yet been decided for these 
 ### Next Action
 
 Wait for the client's complete clarification before making any changes to the menu data.
+
+
+### Original Client Response
+
+**From:** Ananya Rao  
+**Received Date:** [અહીં Ananya નો reply મળ્યો તેની સાચી તારીખ લખો]
+
+> Dear Aniket,  
+> Thank you for the detail on the duplicate SKUs.  
+> Please keep BO102, BO103, BO114 and WR125 open in your decision log. I have not decided the correct unique SKU for any of them, so do not assume a mapping and do not change the original menu data. Please also keep the duplicate-SKU item open until I reply in full.  
+> Regards,  
+> Ananya
