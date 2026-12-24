@@ -37,8 +37,8 @@ Wait for the client's complete clarification before making any changes to the me
 
 ### Original Client Response
 
-**From:** Ananya Rao  
-**Received Date:** [અહીં Ananya નો reply મળ્યો તેની સાચી તારીખ લખો]
+From: Ananya Rao  
+Received Date: 24 dec, 2026
 
 > Dear Aniket,  
 > Thank you for the detail on the duplicate SKUs.  
