@@ -1,0 +1,42 @@
+// Proposed UI contract. Confirm field names, IDs, sources and lifecycle with Kunal.
+export const ORDER_SOURCES = [
+  { value: 'COUNTER', label: 'Counter' },
+  { value: 'CAPTAIN', label: 'Captain' },
+  { value: 'TABLE_QR', label: 'Table QR' },
+  { value: 'ORDER_DESK', label: 'Order desk' },
+] as const;
+
+export type OrderSource = (typeof ORDER_SOURCES)[number]['value'];
+export type KitchenId = 'HSR' | 'WHITEFIELD';
+export type Brand = 'Bowlful' | 'WrapStreet' | 'Desi Dabba';
+export type Dish = {
+  id: string;
+  name: string;
+  brand: Brand;
+  // Integer minor units: paise, not floating-point rupees.
+  pricePaise: number;
+  available: boolean;
+};
+export type OrderItemInput = { dishId: string; quantity: number };
+export type CreateOrderRequest = {
+  source: OrderSource;
+  kitchenId: KitchenId;
+  items: OrderItemInput[];
+};
+export type OrderItemReceipt = OrderItemInput & {
+  name: string;
+  unitPricePaise: number;
+  lineTotalPaise: number;
+};
+export type OrderReceipt = {
+  orderId: string;
+  source: OrderSource;
+  kitchenId: KitchenId;
+  status: string;
+  items: OrderItemReceipt[];
+  totalPaise: number;
+};
+export interface OrderService {
+  getMenu(kitchenId: KitchenId): Promise<Dish[]>;
+  createOrder(input: CreateOrderRequest): Promise<OrderReceipt>;
+}
