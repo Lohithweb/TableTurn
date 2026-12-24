@@ -184,3 +184,22 @@ Wait for project lead/client confirmation on Time Slots, Choices and Portions. R
 3. Kitchen-wise menu availability Change Request remains open.
 4. The current Prisma schema approach is the team's retained design direction, not a final client approval of all schema requirements.
 5. No original menu data changes or pending schema migrations should be made without the required confirmation.
+
+## Decision 005 – Read-only Database Validation
+
+Status: Validation Completed – Clarifications Pending
+
+Findings:
+- Missing BasePrep links: 0
+- Invalid BasePrep links: 0
+- Station-name mismatches: 22 records across 9 combinations
+- App prices: 35 records for 35 unique items
+- Own Site prices: 40 records for 40 unique items
+- Company records: 0
+- Outlet records: 0
+
+Actions:
+- Original database and client menu data remain unchanged.
+- Station mappings require confirmation.
+- Outlet-wise pricing requires clarification.
+- No automatic mapping or pricing changes will be applied.
