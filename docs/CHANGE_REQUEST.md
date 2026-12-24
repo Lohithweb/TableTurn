@@ -44,3 +44,13 @@ Ananya confirmed that this Change Request remains open until she provides a comp
 
 ### Next Action
 Wait for Ananya's full response on Point 3 before finalizing the related implementation or closing the Change Request.
+
+## CR-001 – Duplicate SKU Clarification
+Status: Submitted – Client clarification received.
+Impact: Documented
+Effort: Documented
+Risk: Documented
+
+## CR-002 – Kitchen-wise Menu Availability
+Status: Pending – Awaiting complete client clarification on Point 3.
+Note: This request is separate from CR-001 and is not counted as the completed change request.
