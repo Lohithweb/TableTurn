@@ -1,0 +1,35 @@
+{
+  "name": "tableturn-backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "prisma generate && tsc",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "db:setup": "prisma db execute --file ../database/schema.sql --schema prisma/schema.prisma && prisma db execute --file ../database/seed.sql --schema prisma/schema.prisma && prisma db execute --file ../database/migrations/001_menu.sql --schema prisma/schema.prisma",
+    "smoke": "node --env-file-if-exists=.env smoke.cjs",
+    "test:integration": "tsc -p tsconfig.legacy.json && node scripts/integration-test.cjs",
+    "test": "npm run build && npm run test:integration"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@prisma/client": "^6.19.0",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "prisma": "^6.19.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "typescript": "5.9",
+    "sql.js": "1.17.0",
+    "@types/sql.js": "1.16.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}

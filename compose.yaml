@@ -1,0 +1,39 @@
+name: tableturn-narra-sample
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: tableturn_task3
+      POSTGRES_USER: tableturn_qa
+      POSTGRES_PASSWORD: local_fixture_only
+    volumes:
+      - qa_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./database/migrations/001_menu.sql:/docker-entrypoint-initdb.d/03-migration.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U tableturn_qa -d tableturn_task3"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  app:
+    build:
+      context: .
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://tableturn_qa:local_fixture_only@db:5432/tableturn_task3
+      COMPANY_ID: comp-tableturn
+      FRONTEND_ORIGIN: http://127.0.0.1:3003
+    ports:
+      - "127.0.0.1:3003:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+volumes:
+  qa_data:
