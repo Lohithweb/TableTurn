@@ -1,0 +1,23 @@
+﻿Row,Brand,SKU,Menu Item,BasePrep,Menu Station,BasePrep Station,Status
+2,Desi Dabba,DE132,Rajma Chawal Dabba,RAJMA,Curry station,Curry,NEEDS REVIEW
+3,Desi Dabba,DE138,Gulab Jamun (2),Dessert,Cold/Assembly,Cold,NEEDS REVIEW
+4,Desi Dabba,DE130,Veg Deluxe Thali,Thali assembly,Curry station,Curry,NEEDS REVIEW
+5,WrapStreet,WR124,Kadai Chicken Wrap,Kadai masala,Curry station,Curry,NEEDS REVIEW
+7,Bowlful,BO107,Ghee Rice Chicken Sukka Bowl,Chicken sukka,Tawa station,Tawa,NEEDS REVIEW
+10,Bowlful,BO102,Thai Green Curry Bowl,Thai green curry,Wok station,Wok,NEEDS REVIEW
+11,WrapStreet,WR127,Peri Peri Fries,Fries,Fryer,Fry,NEEDS REVIEW
+12,Bowlful,BO104,Chole Rice Bowl,CHOLE,Gravy,Curry,NEEDS REVIEW
+13,WrapStreet,WR123,Peri Peri Chicken Wrap,Peri peri chicken,Tandoor,Grill,NEEDS REVIEW
+16,Bowlful,BO110,Chilli Paneer Bowl,Chilli paneer,Wok station,Wok,NEEDS REVIEW
+18,WrapStreet,WR119,Chicken Sukka Wrap,Chicken sukka,Tawa station,Tawa,NEEDS REVIEW
+19,Desi Dabba,DE137,Curd Rice Dabba,Curd rice,Cold/Assembly,Cold,NEEDS REVIEW
+20,WrapStreet,WR120,Egg Bhurji Wrap,EGG BHURJI,Tawa station,Tawa,NEEDS REVIEW
+23,Bowlful,BO113,Kadai Chicken Bowl,Kadai masala,Gravy,Curry,NEEDS REVIEW
+24,Desi Dabba,DE131,Chicken Thali,Thali assembly,Curry station,Curry,NEEDS REVIEW
+26,Desi Dabba,DE139,Gajar Halwa,Dessert,Cold/Assembly,Cold,NEEDS REVIEW
+27,WrapStreet,WR118,Chilli Paneer Wrap,CHILLI PANEER,Chinese,Wok,NEEDS REVIEW
+35,WrapStreet,BO114,Cold Coffee,Beverage,Cold/Assembly,Cold,NEEDS REVIEW
+37,Desi Dabba,DE136,Paneer Makhani Dabba,Makhani gravy,Curry station,Curry,NEEDS REVIEW
+39,WrapStreet,WR121,Aloo Tikki Wrap,Aloo tikki,Fryer,Fry,NEEDS REVIEW
+40,Desi Dabba,DE134,Dal Khichdi Dabba,Dal khichdi,Gravy,Curry,NEEDS REVIEW
+41,Desi Dabba,DE140,Masala Chaas,Beverage,Cold station,Cold,NEEDS REVIEW
