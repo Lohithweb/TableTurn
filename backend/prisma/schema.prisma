@@ -1,0 +1,218 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model brands {
+  id          String        @id
+  company_id  String
+  code        String
+  name        String
+  is_active   Boolean       @default(true)
+  created_at  DateTime      @default(now()) @db.Timestamp(6)
+  updated_at  DateTime      @default(now()) @db.Timestamp(6)
+  companies   companies     @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  menu_dishes menu_dishes[]
+
+  @@unique([company_id, code])
+  @@unique([company_id, name])
+  @@unique([id, company_id])
+  @@index([company_id], map: "idx_brands_company_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model companies {
+  id                       String                     @id
+  name                     String
+  slug                     String                     @unique
+  is_active                Boolean                    @default(true)
+  created_at               DateTime                   @default(now()) @db.Timestamp(6)
+  updated_at               DateTime                   @default(now()) @db.Timestamp(6)
+  brands                   brands[]
+  kitchens                 kitchens[]
+  menu_dishes              menu_dishes[]
+  orders                   orders[]
+  outlets                  outlets[]
+  shared_base_preparations shared_base_preparations[]
+  staff_users              staff_users[]
+}
+
+model dish_base_preparations {
+  dish_id                  String
+  base_preparation_id      String
+  company_id               String
+  portion_notes            String?
+  created_at               DateTime                 @default(now()) @db.Timestamp(6)
+  shared_base_preparations shared_base_preparations @relation(fields: [base_preparation_id, company_id], references: [id, company_id], onUpdate: NoAction)
+  menu_dishes              menu_dishes              @relation(fields: [dish_id, company_id], references: [id, company_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([dish_id, base_preparation_id])
+  @@index([base_preparation_id], map: "idx_dish_base_preparations_base_id")
+}
+
+model kitchen_dish_availability {
+  id                 String      @id
+  company_id         String
+  kitchen_id         String
+  dish_id            String
+  is_available       Boolean     @default(true)
+  unavailable_reason String?
+  created_at         DateTime    @default(now()) @db.Timestamp(6)
+  updated_at         DateTime    @default(now()) @db.Timestamp(6)
+  menu_dishes        menu_dishes @relation(fields: [dish_id, company_id], references: [id, company_id], onDelete: Cascade, onUpdate: NoAction)
+  kitchens           kitchens    @relation(fields: [kitchen_id, company_id], references: [id, company_id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([kitchen_id, dish_id])
+  @@index([dish_id], map: "idx_kda_dish_id")
+  @@index([kitchen_id, is_available], map: "idx_kda_kitchen_available")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model kitchens {
+  id                        String                      @id
+  company_id                String
+  outlet_id                 String
+  code                      String
+  name                      String
+  is_active                 Boolean                     @default(true)
+  created_at                DateTime                    @default(now()) @db.Timestamp(6)
+  updated_at                DateTime                    @default(now()) @db.Timestamp(6)
+  kitchen_dish_availability kitchen_dish_availability[]
+  companies                 companies                   @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  outlets                   outlets                     @relation(fields: [outlet_id, company_id], references: [id, company_id], onUpdate: NoAction)
+  orders                    orders[]
+  staff_users               staff_users[]
+
+  @@unique([id, company_id])
+  @@unique([outlet_id, code])
+  @@index([company_id], map: "idx_kitchens_company_id")
+  @@index([outlet_id], map: "idx_kitchens_outlet_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model menu_dishes {
+  id                        String                      @id
+  company_id                String
+  brand_id                  String
+  sku                       String?
+  name                      String
+  description               String?
+  app_price Int?
+  prep_time String?
+  unit_price                Int
+  currency_code             String                      @default("INR")
+  is_active                 Boolean                     @default(true)
+  created_at                DateTime                    @default(now()) @db.Timestamp(6)
+  updated_at                DateTime                    @default(now()) @db.Timestamp(6)
+  dish_base_preparations    dish_base_preparations[]
+  kitchen_dish_availability kitchen_dish_availability[]
+  brands                    brands                      @relation(fields: [brand_id, company_id], references: [id, company_id], onUpdate: NoAction)
+  companies                 companies                   @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  order_items               order_items[]
+
+  @@unique([company_id, brand_id, name])
+  @@unique([id, company_id])
+  @@index([brand_id], map: "idx_menu_dishes_brand_id")
+  @@index([company_id], map: "idx_menu_dishes_company_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model order_items {
+  id            String      @id
+  order_id      String
+  dish_id       String
+  quantity      Int
+  unit_price    Int
+  item_subtotal Int
+  created_at    DateTime    @default(now()) @db.Timestamp(6)
+  updated_at    DateTime    @default(now()) @db.Timestamp(6)
+  menu_dishes   menu_dishes @relation(fields: [dish_id], references: [id], onUpdate: NoAction)
+  orders        orders      @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([order_id, dish_id])
+  @@index([dish_id], map: "idx_order_items_dish_id")
+  @@index([order_id], map: "idx_order_items_order_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model orders {
+  id           String        @id
+  company_id   String
+  kitchen_id   String
+  order_source String
+  order_status String        @default("CREATED")
+  price_channel String @default("OWN_SITE")
+  order_total  Int           @default(0)
+  created_at   DateTime      @default(now()) @db.Timestamp(6)
+  updated_at   DateTime      @default(now()) @db.Timestamp(6)
+  order_items  order_items[]
+  companies    companies     @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  kitchens     kitchens      @relation(fields: [kitchen_id, company_id], references: [id, company_id], onUpdate: NoAction)
+
+  @@index([company_id], map: "idx_orders_company_id")
+  @@index([created_at], map: "idx_orders_created_at")
+  @@index([kitchen_id], map: "idx_orders_kitchen_id")
+  @@index([order_source], map: "idx_orders_source")
+  @@index([order_status], map: "idx_orders_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model outlets {
+  id         String     @id
+  company_id String
+  code       String
+  name       String
+  address    String?
+  is_active  Boolean    @default(true)
+  created_at DateTime   @default(now()) @db.Timestamp(6)
+  updated_at DateTime   @default(now()) @db.Timestamp(6)
+  kitchens   kitchens[]
+  companies  companies  @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+
+  @@unique([company_id, code])
+  @@unique([id, company_id])
+  @@index([company_id], map: "idx_outlets_company_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model shared_base_preparations {
+  id                     String                   @id
+  company_id             String
+  code                   String
+  name                   String
+  unit                   String
+  notes                  String?
+  is_active              Boolean                  @default(true)
+  created_at             DateTime                 @default(now()) @db.Timestamp(6)
+  updated_at             DateTime                 @default(now()) @db.Timestamp(6)
+  dish_base_preparations dish_base_preparations[]
+  companies              companies                @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+
+  @@unique([company_id, code])
+  @@unique([id, company_id])
+  @@index([company_id], map: "idx_shared_base_preparations_company_id")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model staff_users {
+  id            String    @id
+  company_id    String
+  kitchen_id    String?
+  full_name     String
+  email         String    @unique
+  role          String
+  password_hash String?
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now()) @db.Timestamp(6)
+  updated_at    DateTime  @default(now()) @db.Timestamp(6)
+  companies     companies @relation(fields: [company_id], references: [id], onUpdate: NoAction)
+  kitchens      kitchens? @relation(fields: [kitchen_id, company_id], references: [id, company_id], onUpdate: NoAction)
+
+  @@index([company_id], map: "idx_staff_users_company_id")
+  @@index([kitchen_id], map: "idx_staff_users_kitchen_id")
+}
