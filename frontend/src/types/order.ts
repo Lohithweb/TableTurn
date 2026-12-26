@@ -37,6 +37,7 @@ export type OrderReceipt = {
   source: OrderSource;
   kitchenId: KitchenId;
   status: string;
+  createdAt: string;
   items: OrderItemReceipt[];
   totalPaise: number;
 };

@@ -31,5 +31,10 @@
   "private": true,
   "engines": {
     "node": ">=22"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.0": true,
+    "@prisma/engines@6.19.0": true,
+    "prisma@6.19.0": true
   }
 }
