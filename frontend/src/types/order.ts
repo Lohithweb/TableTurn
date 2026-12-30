@@ -49,7 +49,3 @@ export type KitchenRecoveryResponse = {
   newTickets: OrderReceipt[];
   refreshedTickets: OrderReceipt[];
 };
-[System.IO.File]::AppendAllText(
-  (Resolve-Path "frontend/src/types/order.ts"),
-  [Environment]::NewLine
-)
