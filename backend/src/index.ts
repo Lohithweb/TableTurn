@@ -11,7 +11,9 @@ const sources = ["COUNTER", "CAPTAIN", "TABLE_QR", "ORDER_DESK"];
 const kitchens = ["HSR", "WHITEFIELD"];
 
 // Provisional local QA policy. No fulfilment or dine-in workflow.
-const transitions = new Map<string, string[]>([["CREATED", ["CANCELLED"]]]);
+const transitions = new Map<string, string[]>([
+  ["CREATED", ["CANCELLED"]],
+]);
 
 class Problem extends Error {
   constructor(
@@ -24,7 +26,9 @@ class Problem extends Error {
 }
 
 function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Problem(400, "INVALID_REQUEST", message);
+  if (!condition) {
+    throw new Problem(400, "INVALID_REQUEST", message);
+  }
 }
 
 type Obj = Record<string, unknown>;
@@ -112,7 +116,8 @@ async function menu(tx: Tx, kitchen: string, lock = false) {
     SELECT k.id FROM kitchens k
     JOIN companies c ON c.id=k.company_id
     JOIN outlets o ON o.id=k.outlet_id AND o.company_id=k.company_id
-    WHERE c.id=${company} AND k.id=${kitchen} AND c.is_active AND k.is_active AND o.is_active
+    WHERE c.id=${company} AND k.id=${kitchen}
+      AND c.is_active AND k.is_active AND o.is_active
     ${lock ? Prisma.sql`FOR SHARE OF k,c,o` : Prisma.empty}
   `;
 
@@ -121,17 +126,43 @@ async function menu(tx: Tx, kitchen: string, lock = false) {
   }
 
   return tx.$queryRaw<Dish[]>`
-    SELECT d.id, d.name, b.name AS brand, d.unit_price AS "pricePaise", a.is_available AS available,
-      d.app_price AS "appPricePaise", d.prep_time AS "prepTime",
-      ARRAY(SELECT bp.name FROM dish_base_preparations x JOIN shared_base_preparations bp
-       ON bp.id=x.base_preparation_id AND bp.company_id=x.company_id
-       WHERE x.dish_id=d.id AND x.company_id=d.company_id ORDER BY bp.name) AS bases
+    SELECT
+      d.id,
+      d.name,
+      b.name AS brand,
+      d.unit_price AS "pricePaise",
+      a.is_available AS available,
+      d.app_price AS "appPricePaise",
+      d.prep_time AS "prepTime",
+      ARRAY(
+        SELECT bp.name
+        FROM dish_base_preparations x
+        JOIN shared_base_preparations bp
+          ON bp.id=x.base_preparation_id
+          AND bp.company_id=x.company_id
+        WHERE x.dish_id=d.id
+          AND x.company_id=d.company_id
+        ORDER BY bp.name
+      ) AS bases
     FROM kitchen_dish_availability a
-    JOIN menu_dishes d ON d.id=a.dish_id AND d.company_id=a.company_id
-    JOIN brands b ON b.id=d.brand_id AND b.company_id=d.company_id
-    WHERE a.company_id=${company} AND a.kitchen_id=${kitchen} AND b.is_active AND d.is_active
-      AND ((d.id LIKE 'menu-%') = EXISTS (SELECT 1 FROM menu_dishes m WHERE m.company_id=a.company_id AND m.id LIKE 'menu-%'))
-    ORDER BY d.id ${lock ? Prisma.sql`FOR SHARE OF a,d,b` : Prisma.empty}
+    JOIN menu_dishes d
+      ON d.id=a.dish_id AND d.company_id=a.company_id
+    JOIN brands b
+      ON b.id=d.brand_id AND b.company_id=d.company_id
+    WHERE a.company_id=${company}
+      AND a.kitchen_id=${kitchen}
+      AND b.is_active AND d.is_active
+      AND (
+        (d.id LIKE 'menu-%') =
+        EXISTS (
+          SELECT 1
+          FROM menu_dishes m
+          WHERE m.company_id=a.company_id
+            AND m.id LIKE 'menu-%'
+        )
+      )
+    ORDER BY d.id
+    ${lock ? Prisma.sql`FOR SHARE OF a,d,b` : Prisma.empty}
   `;
 }
 
@@ -219,14 +250,11 @@ app.get("/api/kitchens/:kitchenId/dishes", async (req, res) => {
   res.json(await menu(db, req.params.kitchenId));
 });
 
-// Recover only tickets created after the last received ticket.
+// Recover new tickets and refresh existing ticket statuses.
 app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
   const kitchenId = req.params.kitchenId;
 
-  check(
-    kitchens.includes(kitchenId),
-    "Unknown kitchen.",
-  );
+  check(kitchens.includes(kitchenId), "Unknown kitchen.");
 
   const afterId = req.query.afterId;
 
@@ -238,10 +266,29 @@ app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
     "Invalid last received order ID.",
   );
 
-  let anchor:
-    | { id: string; created_at: Date }
-    | undefined;
+  const knownOrderIdsParam = req.query.knownOrderIds;
 
+  check(
+    knownOrderIdsParam === undefined ||
+      (typeof knownOrderIdsParam === "string" &&
+        knownOrderIdsParam.length <= 30000),
+    "Invalid known ticket IDs.",
+  );
+
+  const knownOrderIds =
+    typeof knownOrderIdsParam === "string"
+      ? [...new Set(knownOrderIdsParam.split(",").filter(Boolean))]
+      : [];
+
+  check(
+    knownOrderIds.length <= 500 &&
+      knownOrderIds.every(
+        (id) => id.trim().length > 0 && id.length <= 150,
+      ),
+    "Too many or invalid known ticket IDs.",
+  );
+
+  // Validate the last received ticket.
   if (typeof afterId === "string") {
     const foundAnchor = await db.orders.findFirst({
       where: {
@@ -249,10 +296,7 @@ app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
         company_id: company,
         kitchen_id: kitchenId,
       },
-      select: {
-        id: true,
-        created_at: true,
-      },
+      select: { id: true },
     });
 
     if (!foundAnchor) {
@@ -262,46 +306,59 @@ app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
         "Last received ticket was not found. Refresh the kitchen screen.",
       );
     }
-
-    anchor = foundAnchor;
   }
 
-  const missed = await db.orders.findMany({
-    where: {
-      company_id: company,
-      kitchen_id: kitchenId,
-      ...(anchor
-        ? {
-            OR: [
-              {
-                created_at: {
-                  gt: anchor.created_at,
-                },
-              },
-              {
-                created_at: anchor.created_at,
-                id: {
-                  gt: anchor.id,
-                },
-              },
-            ],
-          }
-        : {}),
-    },
-    orderBy: [
-      { created_at: "asc" },
-      { id: "asc" },
-    ],
-    select: {
-      id: true,
-    },
-  });
+  // PostgreSQL compares both values directly.
+  // This avoids JavaScript Date microsecond precision loss.
+  const missed =
+    typeof afterId === "string"
+      ? await db.$queryRaw<{ id: string }[]>`
+          SELECT o.id
+          FROM orders o
+          WHERE o.company_id = ${company}
+            AND o.kitchen_id = ${kitchenId}
+            AND (o.created_at, o.id) > (
+              SELECT a.created_at, a.id
+              FROM orders a
+              WHERE a.id = ${afterId}
+                AND a.company_id = ${company}
+                AND a.kitchen_id = ${kitchenId}
+            )
+          ORDER BY o.created_at ASC, o.id ASC
+        `
+      : await db.$queryRaw<{ id: string }[]>`
+          SELECT o.id
+          FROM orders o
+          WHERE o.company_id = ${company}
+            AND o.kitchen_id = ${kitchenId}
+          ORDER BY o.created_at ASC, o.id ASC
+        `;
 
-  const tickets = await Promise.all(
+  const newTickets = await Promise.all(
     missed.map((order) => receipt(db, order.id)),
   );
 
-  res.json(tickets);
+  // Get the latest status for tickets already displayed.
+  const existingOrders =
+    knownOrderIds.length > 0
+      ? await db.orders.findMany({
+          where: {
+            id: { in: knownOrderIds },
+            company_id: company,
+            kitchen_id: kitchenId,
+          },
+          select: { id: true },
+        })
+      : [];
+
+  const refreshedTickets = await Promise.all(
+    existingOrders.map((order) => receipt(db, order.id)),
+  );
+
+  res.json({
+    newTickets,
+    refreshedTickets,
+  });
 });
 
 app.post("/api/orders", async (req, res) => {

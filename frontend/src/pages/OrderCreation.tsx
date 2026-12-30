@@ -56,7 +56,8 @@ const prep = (d: Dish) =>
     : d.prepTime.replace(/^0:/, "").replace(/\s*m.*$/i, "") + " min";
 const sourceName = (s: OrderSource) =>
   ORDER_SOURCES.find((o) => o.value === s)?.label;
-const locationName = (k: KitchenId) => KITCHENS.find((o) => o.id === k)?.label;
+const locationName = (k: KitchenId) =>
+  KITCHENS.find((o) => o.id === k)?.label;
 function Badge({ d }: { d: Dish }) {
   return <span className={"badge b" + brands.indexOf(d.brand)}>{d.brand}</span>;
 }

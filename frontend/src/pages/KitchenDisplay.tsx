@@ -11,47 +11,64 @@ export default function KitchenDisplay() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const lastReceivedIdRef = useRef<string | undefined>(undefined);
-  const recoveringRef = useRef(false);
+  const ticketsRef = useRef<OrderReceipt[]>([]);
+  const lastReceivedByKitchenRef = useRef<Map<string, string>>(
+    new Map(),
+  );
+  const recoveringKitchensRef = useRef<Set<string>>(new Set());
   const currentKitchenRef = useRef(kitchenId);
 
   currentKitchenRef.current = kitchenId;
 
   const recover = useCallback(async () => {
+    const requestedKitchen = kitchenId;
+
     if (!navigator.onLine) {
       setOnline(false);
       setLoading(false);
       return;
     }
 
-    if (recoveringRef.current) {
+    if (recoveringKitchensRef.current.has(requestedKitchen)) {
       return;
     }
 
-    recoveringRef.current = true;
+    recoveringKitchensRef.current.add(requestedKitchen);
 
     try {
-      const recovered = await recoverKitchenOrders(
-        kitchenId,
-        lastReceivedIdRef.current,
+      const knownOrderIds = ticketsRef.current.map(
+        (ticket) => ticket.orderId,
       );
 
-      // Ignore results if the user changed kitchens during the request.
-      if (currentKitchenRef.current !== kitchenId) {
+      const result = await recoverKitchenOrders(
+        requestedKitchen,
+        lastReceivedByKitchenRef.current.get(requestedKitchen),
+        knownOrderIds,
+      );
+
+      if (currentKitchenRef.current !== requestedKitchen) {
         return;
       }
 
-      if (recovered.length > 0) {
-        setTickets((current) => {
-          const byId = new Map(
-            current.map((ticket) => [ticket.orderId, ticket]),
-          );
+      const receivedTickets = [
+        ...result.newTickets,
+        ...result.refreshedTickets,
+      ];
 
-          recovered.forEach((ticket) => {
-            byId.set(ticket.orderId, ticket);
-          });
+      if (receivedTickets.length > 0) {
+        const byId = new Map(
+          ticketsRef.current.map((ticket) => [
+            ticket.orderId,
+            ticket,
+          ]),
+        );
 
-          return Array.from(byId.values()).sort((a, b) => {
+        receivedTickets.forEach((ticket) => {
+          byId.set(ticket.orderId, ticket);
+        });
+
+        const mergedTickets = Array.from(byId.values()).sort(
+          (a, b) => {
             const timeDifference =
               new Date(a.createdAt).getTime() -
               new Date(b.createdAt).getTime();
@@ -60,33 +77,40 @@ export default function KitchenDisplay() {
               timeDifference ||
               a.orderId.localeCompare(b.orderId)
             );
-          });
-        });
+          },
+        );
 
-        lastReceivedIdRef.current =
-          recovered[recovered.length - 1].orderId;
+        ticketsRef.current = mergedTickets;
+        setTickets(mergedTickets);
+      }
+
+      if (result.newTickets.length > 0) {
+        lastReceivedByKitchenRef.current.set(
+          requestedKitchen,
+          result.newTickets[result.newTickets.length - 1].orderId,
+        );
       }
 
       setError('');
       setOnline(true);
     } catch {
-      if (currentKitchenRef.current === kitchenId) {
+      if (currentKitchenRef.current === requestedKitchen) {
         setError(
           'Unable to recover tickets. Please check your connection.',
         );
         setOnline(navigator.onLine);
       }
     } finally {
-      recoveringRef.current = false;
+      recoveringKitchensRef.current.delete(requestedKitchen);
 
-      if (currentKitchenRef.current === kitchenId) {
+      if (currentKitchenRef.current === requestedKitchen) {
         setLoading(false);
       }
     }
   }, [kitchenId]);
 
   useEffect(() => {
-    lastReceivedIdRef.current = undefined;
+    ticketsRef.current = [];
     setTickets([]);
     setLoading(true);
     setError('');
@@ -141,7 +165,11 @@ export default function KitchenDisplay() {
           <p>Live order recovery and kitchen ticket monitoring</p>
         </div>
 
-        <div className={online ? 'connection online' : 'connection offline'}>
+        <div
+          className={
+            online ? 'connection online' : 'connection offline'
+          }
+        >
           <span />
           {online ? 'Online' : 'Offline'}
         </div>
@@ -183,7 +211,8 @@ export default function KitchenDisplay() {
           <strong>
             {
               tickets.filter(
-                (ticket) => ticket.status.toUpperCase() === 'PENDING',
+                (ticket) =>
+                  ticket.status.toUpperCase() === 'PENDING',
               ).length
             }
           </strong>
@@ -223,7 +252,9 @@ export default function KitchenDisplay() {
                   <h2>#{ticket.orderId.slice(0, 8)}</h2>
                 </div>
 
-                <span className="ticket-status">{ticket.status}</span>
+                <span className="ticket-status">
+                  {ticket.status}
+                </span>
               </div>
 
               <p className="ticket-time">
