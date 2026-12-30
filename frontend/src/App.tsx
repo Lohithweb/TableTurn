@@ -1,3 +1,4 @@
+import StationBoard from './pages/StationBoard';
 
 import { useState } from 'react';
 import OrderCreation from './pages/OrderCreation';
@@ -23,9 +24,11 @@ export default function App() {
     window.history.replaceState({}, '', url);
   }
 
+  if (new URLSearchParams(location.search).has("station")) return <StationBoard />;
   return (
     <>
       <nav className="app-switch">
+        <a className="station-open" href="?station=A" target="_blank" rel="noopener">Stations ↗</a>
         <button
           className={screen === 'orders' ? 'active' : ''}
           onClick={() => switchScreen('orders')}

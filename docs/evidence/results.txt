@@ -1,0 +1,14 @@
+PASS team fixture still intact
+PASS e10a0193-56a2-45b7-a633-535d093f2574 visible in 135 ms
+PASS 1d8bb2e9-ab75-40a8-b7ff-e215ea2185f8 visible in 84 ms
+PASS d2af8548-a0a3-46f7-9f21-8d93ca0b034e visible in 59 ms
+PASS d2af8548-a0a3-46f7-9f21-8d93ca0b034e visible in 99 ms
+PASS no unrelated items in new-ticket frames or on boards
+PASS a26c8c48-6192-4143-b26d-8587f2b4bf2b visible in 180 ms
+PASS browser order form a26c8c48-6192-4143-b26d-8587f2b4bf2b
+PASS final state after offline interval
+PASS COUNTER 281f1fe2-0c15-4863-a942-50193cb1be1d 62000 paise, persisted
+PASS CAPTAIN 196244f5-302d-4974-90da-409ca4249397 62000 paise, persisted
+PASS TABLE_QR 752662b8-990c-4156-a3cd-2563f3e2ad28 62000 paise, persisted
+PASS ORDER_DESK 085e1aeb-d227-4b56-8772-eed27ec46f7c 62000 paise, persisted
+PASS invalid transitions, persisted state, kitchen availability and input checks

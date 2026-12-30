@@ -62,7 +62,7 @@ function Badge({ d }: { d: Dish }) {
 }
 
 export default function OrderCreation() {
-  const [k, setK] = useState<KitchenId>("HSR"),
+  const [k, setK] = useState<KitchenId>(new URLSearchParams(location.search).get("kitchen")==="WHITEFIELD"?"WHITEFIELD":"HSR"),
     [source, setSource] = useState<OrderSource>("COUNTER");
   const [menu, setMenu] = useState<Dish[]>([]),
     [cart, setCart] = useState<Record<string, number>>({});
@@ -173,7 +173,7 @@ export default function OrderCreation() {
   }
   function controls(d: Dish) {
     if (!ok(d))
-      return <small>{!d.available ? "Unavailable" : "Price pending"}</small>;
+      return <small>{!d.available ? "Sold out here" : "Price pending"}</small>;
     return cart[d.id] ? (
       <div className="qty">
         <button
@@ -263,7 +263,7 @@ export default function OrderCreation() {
             <I n="chevron-down" s={15} />
           </label>
           <div className="switch">
-            {["Website", "Apps"].map((x, i) => (
+            {["Sample", "Apps"].map((x, i) => (
               <button
                 key={x}
                 disabled={
@@ -272,7 +272,7 @@ export default function OrderCreation() {
                 }
                 title={
                   i === 1 && !menu.some((d) => d.appPricePaise != null)
-                    ? "No app prices supplied"
+                    ? "This sample database has no app prices"
                     : x
                 }
                 aria-pressed={apps === !!i}
@@ -335,7 +335,7 @@ export default function OrderCreation() {
             <b>
               {shown.length} {shown.length === 1 ? "dish" : "dishes"}
             </b>{" "}
-            <span>·</span> {apps ? "App" : "Website"} prices
+            <span>·</span> {apps ? "App" : "Sample"} prices
             <label>
               <input
                 type="checkbox"
@@ -545,7 +545,7 @@ export default function OrderCreation() {
             <h2>Order saved</h2>
             <p>
               {sourceName(receipt.source)} · {locationName(receipt.kitchenId)} ·{" "}
-              {receipt.priceChannel === "APPS" ? "Apps" : "Website"}
+              {receipt.priceChannel === "APPS" ? "Apps" : "Sample"}
             </p>
             <small>
               {receipt.status} · {receipt.orderId}

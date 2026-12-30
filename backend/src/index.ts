@@ -1,3 +1,4 @@
+import { stationHub } from "./stations";
 
 import express, { type ErrorRequestHandler } from "express";
 import cors from "cors";
@@ -122,7 +123,7 @@ async function menu(tx: Tx, kitchen: string, lock = false) {
 
   return tx.$queryRaw<Dish[]>`
     SELECT d.id, d.name, b.name AS brand, d.unit_price AS "pricePaise", a.is_available AS available,
-      d.app_price AS "appPricePaise", d.prep_time AS "prepTime",
+      NULL::integer AS "appPricePaise", NULL::text AS "prepTime",
       ARRAY(SELECT bp.name FROM dish_base_preparations x JOIN shared_base_preparations bp
        ON bp.id=x.base_preparation_id AND bp.company_id=x.company_id
        WHERE x.dish_id=d.id AND x.company_id=d.company_id ORDER BY bp.name) AS bases
@@ -130,7 +131,6 @@ async function menu(tx: Tx, kitchen: string, lock = false) {
     JOIN menu_dishes d ON d.id=a.dish_id AND d.company_id=a.company_id
     JOIN brands b ON b.id=d.brand_id AND b.company_id=d.company_id
     WHERE a.company_id=${company} AND a.kitchen_id=${kitchen} AND b.is_active AND d.is_active
-      AND ((d.id LIKE 'menu-%') = EXISTS (SELECT 1 FROM menu_dishes m WHERE m.company_id=a.company_id AND m.id LIKE 'menu-%'))
     ORDER BY d.id ${lock ? Prisma.sql`FOR SHARE OF a,d,b` : Prisma.empty}
   `;
 }
@@ -162,7 +162,7 @@ async function receipt(tx: Tx, id: string) {
   }
 
   return {
-    priceChannel: row.price_channel,
+    priceChannel: "OWN_SITE",
     orderId: row.id,
     source: row.order_source,
     kitchenId: row.kitchen_id,
@@ -187,12 +187,13 @@ const origins = new Set(
   [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
-    "http://localhost:3003",
-    "http://127.0.0.1:3003",
+    "http://localhost:3010",
+    "http://127.0.0.1:3010",
     process.env.FRONTEND_ORIGIN,
   ].filter(Boolean),
 );
 
+const hub = stationHub(db, company, kitchens, origins);
 app.use((req, res, next) => {
   const origin = req.get("origin");
 
@@ -363,7 +364,6 @@ app.post("/api/orders", async (req, res) => {
         id,
         company_id: company,
         kitchen_id: kitchenId,
-        price_channel: priceChannel,
         order_source: source,
         order_status: "CREATED",
         order_total: total,
@@ -375,6 +375,7 @@ app.post("/api/orders", async (req, res) => {
     return receipt(tx, id);
   });
 
+  hub.publish(result);
   res
     .status(201)
     .location("/api/orders/" + result.orderId)
@@ -428,6 +429,7 @@ app.patch("/api/orders/:id/status", async (req, res) => {
     return receipt(tx, id);
   });
 
+  hub.publish(result);
   res.json(result);
 });
 
@@ -468,7 +470,7 @@ async function start() {
   await db.$connect();
   await db.orders.findFirst({ select: { id: true } });
 
-  const port = Number(process.env.PORT || 3003);
+  const port = Number(process.env.PORT || 3010);
 
   const server = app.listen(
     port,
@@ -476,13 +478,9 @@ async function start() {
     () => console.log("TableTurn API ready on port " + port),
   );
 
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () =>
-      server.close(() => {
-        void db.$disconnect();
-      }),
-    );
-  }
+  hub.attach(server);
+  for (const signal of ["SIGINT","SIGTERM"] as const)
+    process.once(signal, async () => { await hub.close(); await db.$disconnect(); });
 }
 
 start().catch(() => {
