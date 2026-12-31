@@ -1,7 +1,7 @@
 // CLI helper to enqueue a menu-load BullMQ background job onto Redis.
 // Usage:
 //   node scripts/enqueue-menu-load.cjs fixtures/sample-menu.csv --dry-run
-//   node scripts/enqueue-menu-load.cjs fixtures/sample-menu.csv --wait
+//   node scripts/enqueue-menu-load.cjs dishes.csv --bases bases.csv --wait
 const path = require("node:path");
 const { createMenuLoadQueue } = require("../dist/menu-load/queue");
 
@@ -11,23 +11,38 @@ async function sleep(ms) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const fileArg = args.find((a) => !a.startsWith("--"));
   const dryRun = args.includes("--dry-run");
   const waitForCompletion = args.includes("--wait");
 
+  const basesIdx = args.indexOf("--bases");
+  const basesArg = basesIdx >= 0 ? args[basesIdx + 1] : undefined;
+  if (basesIdx >= 0 && (!basesArg || basesArg.startsWith("--"))) {
+    console.error("Missing file path after --bases.");
+    process.exitCode = 1;
+    return;
+  }
+
+  const fileArg = args.find(
+    (a, idx) => !a.startsWith("--") && (basesIdx < 0 || idx !== basesIdx + 1),
+  );
   if (!fileArg) {
     console.error(
-      "Usage: node scripts/enqueue-menu-load.cjs <menu-file.csv|.json> [--dry-run] [--wait]",
+      "Usage: node scripts/enqueue-menu-load.cjs <menu-file.csv|.json> [--bases <base-preps.csv|.json>] [--dry-run] [--wait]",
     );
     process.exitCode = 1;
     return;
   }
 
   const filePath = path.resolve(fileArg);
+  const basePrepsFilePath = basesArg ? path.resolve(basesArg) : undefined;
   const queue = createMenuLoadQueue();
 
   try {
-    const queued = await queue.enqueue({ filePath, dryRun });
+    const queued = await queue.enqueue({
+      filePath,
+      ...(basePrepsFilePath ? { basePrepsFilePath } : {}),
+      dryRun,
+    });
     console.log(JSON.stringify(queued, null, 2));
 
     if (waitForCompletion) {

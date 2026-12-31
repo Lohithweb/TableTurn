@@ -2,15 +2,53 @@ export type RowStatus = "loaded" | "corrected" | "left_out";
 
 export type KitchenId = "HSR" | "WHITEFIELD";
 
+export type CanonicalStation =
+  | "CURRY"
+  | "WOK"
+  | "GRILL"
+  | "FRY"
+  | "TAWA"
+  | "BIRYANI"
+  | "COLD";
+
+export type VegMark = "VEG" | "NON_VEG";
+
 export interface RawMenuRow {
   rowNumber: number;
   data: Record<string, unknown>;
+}
+
+export interface ParsedMenuWorkbook {
+  dishRows: RawMenuRow[];
+  basePrepRows: RawMenuRow[];
 }
 
 export interface KitchenAvailabilityInput {
   kitchenId: KitchenId;
   available: boolean;
   unavailableReason: string | null;
+}
+
+export interface NormalizedBasePrepRow {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  station: CanonicalStation | null;
+  batchSize: string | null;
+  holdingTime: string | null;
+  owner: string | null;
+  notes: string | null;
+}
+
+export interface BasePrepRowReport {
+  sheet: "BASE_PREPS";
+  rowNumber: number;
+  name: string | null;
+  station: CanonicalStation | null;
+  status: RowStatus;
+  reason: string;
+  baseId: string | null;
 }
 
 export interface NormalizedMenuRow {
@@ -24,16 +62,12 @@ export interface NormalizedMenuRow {
   pricePaise: number;
   appPricePaise: number | null;
   prepTime: string | null;
-  basePreps: Array<{
-    id: string;
-    code: string;
-    name: string;
-    unit: string;
-  }>;
+  basePreps: NormalizedBasePrepRow[];
   availability: KitchenAvailabilityInput[];
 }
 
 export interface MenuLoadRowReport {
+  sheet: "ALL_BRANDS";
   rowNumber: number;
   sku: string | null;
   brand: string | null;
@@ -43,6 +77,11 @@ export interface MenuLoadRowReport {
   dishId: string | null;
   pricePaise: number | null;
   appPricePaise: number | null;
+  station: CanonicalStation | null;
+  prepTimeMins: number | null;
+  packaging: string | null;
+  vegMark: VegMark | null;
+  live: boolean;
 }
 
 export interface MenuLoadReportCounts {
@@ -55,15 +94,19 @@ export interface MenuLoadReportCounts {
 export interface MenuLoadReport {
   jobId: string;
   filePath: string;
+  basePrepsFilePath?: string;
   companyId: string;
   dryRun: boolean;
   generatedAt: string;
   counts: MenuLoadReportCounts;
+  basePrepCounts: MenuLoadReportCounts;
   rows: MenuLoadRowReport[];
+  basePreps: BasePrepRowReport[];
 }
 
 export interface MenuLoadJobData {
   filePath: string;
+  basePrepsFilePath?: string;
   companyId?: string;
   dryRun?: boolean;
 }
@@ -74,6 +117,7 @@ export interface MenuLoadJobStatusResponse {
   status: string;
   dryRun: boolean;
   filePath: string;
+  basePrepsFilePath?: string;
   createdAt: string | null;
   finishedAt: string | null;
   failedReason?: string;
@@ -82,6 +126,9 @@ export interface MenuLoadJobStatusResponse {
 
 export interface MenuAnalysisResult {
   counts: MenuLoadReportCounts;
+  basePrepCounts: MenuLoadReportCounts;
   rows: MenuLoadRowReport[];
+  basePreps: BasePrepRowReport[];
+  persistableBasePreps: NormalizedBasePrepRow[];
   persistableRows: NormalizedMenuRow[];
 }

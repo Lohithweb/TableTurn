@@ -38,16 +38,34 @@ export function createMenuLoadApp(queue: MenuLoadQueueClient) {
     });
   });
 
-  app.post("/api/menu-loads", async (req, res) => {
+  const handleEnqueue: express.RequestHandler = async (req, res) => {
     const body = req.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new Problem(400, "INVALID_REQUEST", "Expected a JSON object.");
     }
-    const { filePath, companyId, dryRun = false } = body as Record<string, unknown>;
+    const {
+      filePath,
+      basePrepsFilePath,
+      companyId,
+      dryRun = false,
+    } = body as Record<string, unknown>;
     if (typeof filePath !== "string" || filePath.trim().length === 0) {
       throw new Problem(400, "INVALID_REQUEST", "Provide a non-empty filePath string.");
     }
-    if (companyId !== undefined && (typeof companyId !== "string" || companyId.trim().length === 0)) {
+    if (
+      basePrepsFilePath !== undefined &&
+      (typeof basePrepsFilePath !== "string" || basePrepsFilePath.trim().length === 0)
+    ) {
+      throw new Problem(
+        400,
+        "INVALID_REQUEST",
+        "basePrepsFilePath must be a non-empty string.",
+      );
+    }
+    if (
+      companyId !== undefined &&
+      (typeof companyId !== "string" || companyId.trim().length === 0)
+    ) {
       throw new Problem(400, "INVALID_REQUEST", "companyId must be a non-empty string.");
     }
     if (typeof dryRun !== "boolean") {
@@ -55,26 +73,40 @@ export function createMenuLoadApp(queue: MenuLoadQueueClient) {
     }
 
     const resolvedPath = resolveMenuFilePath(filePath);
+    const resolvedBasesPath =
+      typeof basePrepsFilePath === "string"
+        ? resolveMenuFilePath(basePrepsFilePath)
+        : undefined;
     const queued = await queue.enqueue({
       filePath: resolvedPath,
+      ...(resolvedBasesPath ? { basePrepsFilePath: resolvedBasesPath } : {}),
       companyId: (companyId as string | undefined)?.trim() || DEFAULT_COMPANY_ID,
       dryRun,
     });
 
+    const locationPrefix = req.path.startsWith("/api/v1/imports/menu")
+      ? "/api/v1/imports/menu"
+      : "/api/menu-loads";
     res
       .status(202)
-      .location(`/api/menu-loads/${queued.jobId}`)
+      .location(`${locationPrefix}/${queued.jobId}`)
       .json(queued);
-  });
+  };
 
-  app.get("/api/menu-loads/:jobId", async (req, res) => {
-    const jobId = req.params.jobId.trim();
+  const handleGetStatus: express.RequestHandler = async (req, res) => {
+    const jobId = String(req.params.jobId).trim();
     const status = await queue.getJobStatus(jobId);
     if (!status) {
       throw new Problem(404, "JOB_NOT_FOUND", `Menu load job '${jobId}' not found.`);
     }
     res.json(status);
-  });
+  };
+
+  // Existing route + BRD Annexure A.3 fixed address
+  app.post("/api/menu-loads", handleEnqueue);
+  app.get("/api/menu-loads/:jobId", handleGetStatus);
+  app.post("/api/v1/imports/menu", handleEnqueue);
+  app.get("/api/v1/imports/menu/:jobId", handleGetStatus);
 
   app.use((_req, _res, next) =>
     next(new Problem(404, "NOT_FOUND", "Unknown route.")),

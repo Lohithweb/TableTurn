@@ -18,6 +18,7 @@ export interface MenuLoadQueueClient {
     status: "queued";
     dryRun: boolean;
     filePath: string;
+    basePrepsFilePath?: string;
   }>;
   getJobStatus(jobId: string): Promise<MenuLoadJobStatusResponse | null>;
   ping(): Promise<string>;
@@ -40,6 +41,7 @@ export function createMenuLoadQueue(
     async enqueue(data: MenuLoadJobData, options?: JobsOptions) {
       const payload: MenuLoadJobData = {
         filePath: data.filePath,
+        ...(data.basePrepsFilePath ? { basePrepsFilePath: data.basePrepsFilePath } : {}),
         companyId: data.companyId || DEFAULT_COMPANY_ID,
         dryRun: Boolean(data.dryRun),
       };
@@ -53,6 +55,9 @@ export function createMenuLoadQueue(
         status: "queued" as const,
         dryRun: Boolean(payload.dryRun),
         filePath: payload.filePath,
+        ...(payload.basePrepsFilePath
+          ? { basePrepsFilePath: payload.basePrepsFilePath }
+          : {}),
       };
     },
 
@@ -68,6 +73,9 @@ export function createMenuLoadQueue(
         status: state,
         dryRun: Boolean(job.data.dryRun),
         filePath: job.data.filePath,
+        ...(job.data.basePrepsFilePath
+          ? { basePrepsFilePath: job.data.basePrepsFilePath }
+          : {}),
         createdAt: job.timestamp ? new Date(job.timestamp).toISOString() : null,
         finishedAt: job.finishedOn ? new Date(job.finishedOn).toISOString() : null,
         ...(job.failedReason ? { failedReason: job.failedReason } : {}),

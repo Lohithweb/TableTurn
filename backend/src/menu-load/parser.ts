@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { RawMenuRow } from "./types";
+import type { ParsedMenuWorkbook, RawMenuRow } from "./types";
 
 /**
  * RFC 4180 CSV parser supporting quoted fields, escaped quotes (""),
@@ -87,8 +87,7 @@ function parseCsvFile(content: string): RawMenuRow[] {
     return [];
   }
 
-  const headerRecord = records[0];
-  const headers = headerRecord.cells.map((h) => h.trim());
+  const headers = records[0].cells.map((h) => h.trim());
   if (headers.every((h) => h.length === 0)) {
     throw new Error("CSV header row is empty.");
   }
@@ -108,23 +107,7 @@ function parseCsvFile(content: string): RawMenuRow[] {
   return rows;
 }
 
-function parseJsonFile(content: string): RawMenuRow[] {
-  const cleaned = content.replace(/^\uFEFF/, "");
-  const parsed: unknown = JSON.parse(cleaned);
-  const items = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).items)
-      ? ((parsed as Record<string, unknown>).items as unknown[])
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).dishes)
-        ? ((parsed as Record<string, unknown>).dishes as unknown[])
-        : null;
-
-  if (!items) {
-    throw new Error(
-      "JSON menu file must be an array of dish objects (or an object with an 'items' or 'dishes' array).",
-    );
-  }
-
+function toRawRows(items: unknown[]): RawMenuRow[] {
   return items.map((entry, idx) => ({
     rowNumber: idx + 1,
     data:
@@ -134,6 +117,43 @@ function parseJsonFile(content: string): RawMenuRow[] {
   }));
 }
 
+function pickArray(
+  obj: Record<string, unknown>,
+  keys: string[],
+): unknown[] | null {
+  for (const [k, v] of Object.entries(obj)) {
+    if (keys.includes(normalizeHeaderKey(k)) && Array.isArray(v)) {
+      return v;
+    }
+  }
+  return null;
+}
+
+function parseJsonWorkbook(content: string): ParsedMenuWorkbook {
+  const cleaned = content.replace(/^\uFEFF/, "");
+  const parsed: unknown = JSON.parse(cleaned);
+
+  if (Array.isArray(parsed)) {
+    return { dishRows: toRawRows(parsed), basePrepRows: [] };
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const obj = parsed as Record<string, unknown>;
+    const dishItems = pickArray(obj, ["all_brands", "allbrands", "dishes", "items"]);
+    const baseItems = pickArray(obj, ["base_preps", "basepreps", "bases"]);
+    if (dishItems || baseItems) {
+      return {
+        dishRows: dishItems ? toRawRows(dishItems) : [],
+        basePrepRows: baseItems ? toRawRows(baseItems) : [],
+      };
+    }
+  }
+
+  throw new Error(
+    "JSON menu file must be an array of dish objects or an object with 'allBrands'/'dishes'/'items' (and optional 'basePreps'/'bases') arrays.",
+  );
+}
+
 export function resolveMenuFilePath(inputPath: string): string {
   if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
     throw new Error("Menu filePath must be a non-empty string.");
@@ -141,7 +161,7 @@ export function resolveMenuFilePath(inputPath: string): string {
   return path.resolve(inputPath.trim());
 }
 
-export function parseMenuFile(filePath: string): RawMenuRow[] {
+function readCheckedFile(filePath: string): { ext: string; content: string } {
   const resolved = resolveMenuFilePath(filePath);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Menu file not found: ${resolved}`);
@@ -150,22 +170,49 @@ export function parseMenuFile(filePath: string): RawMenuRow[] {
   if (!stat.isFile()) {
     throw new Error(`Menu path is not a file: ${resolved}`);
   }
+  return {
+    ext: path.extname(resolved).toLowerCase(),
+    content: fs.readFileSync(resolved, "utf-8"),
+  };
+}
 
-  const ext = path.extname(resolved).toLowerCase();
-  const content = fs.readFileSync(resolved, "utf-8");
+export function parseMenuWorkbook(
+  filePath: string,
+  basePrepsFilePath?: string,
+): ParsedMenuWorkbook {
+  const { ext, content } = readCheckedFile(filePath);
+  let workbook: ParsedMenuWorkbook;
 
   if (ext === ".csv") {
-    return parseCsvFile(content);
-  }
-  if (ext === ".json") {
-    return parseJsonFile(content);
-  }
-  if (ext === ".xlsx" || ext === ".xls") {
+    workbook = { dishRows: parseCsvFile(content), basePrepRows: [] };
+  } else if (ext === ".json") {
+    workbook = parseJsonWorkbook(content);
+  } else if (ext === ".xlsx" || ext === ".xls") {
     throw new Error(
-      `Unsupported Excel file (${ext}). Export the sheet to .csv or .json before queuing the menu load.`,
+      `Unsupported Excel file (${ext}). Export ALL_BRANDS (and optional BASE_PREPS) to .csv or .json before queuing the menu load.`,
+    );
+  } else {
+    throw new Error(
+      `Unsupported menu file extension '${ext || "(none)"}'. Use .csv or .json.`,
     );
   }
-  throw new Error(
-    `Unsupported menu file extension '${ext || "(none)"}'. Use .csv or .json.`,
-  );
+
+  if (basePrepsFilePath) {
+    const baseFile = readCheckedFile(basePrepsFilePath);
+    if (baseFile.ext === ".csv") {
+      workbook.basePrepRows = parseCsvFile(baseFile.content);
+    } else if (baseFile.ext === ".json") {
+      const parsedBase = parseJsonWorkbook(baseFile.content);
+      workbook.basePrepRows =
+        parsedBase.basePrepRows.length > 0
+          ? parsedBase.basePrepRows
+          : parsedBase.dishRows;
+    } else {
+      throw new Error(
+        `Unsupported base preps file extension '${baseFile.ext || "(none)"}'. Use .csv or .json.`,
+      );
+    }
+  }
+
+  return workbook;
 }
