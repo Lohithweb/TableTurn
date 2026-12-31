@@ -280,9 +280,19 @@ async function start() {
   await db.$connect();
   await db.orders.findFirst({ select: { id: true } });
   const port = Number(process.env.PORT || 3003);
-  const server = app.listen(port, process.env.HOST || "127.0.0.1", () =>
-    console.log("TableTurn API ready on port " + port),
-  );
+  const server = app.listen(port, process.env.HOST || "127.0.0.1", (err) => {
+    if (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      console.error(
+        code === "EADDRINUSE"
+          ? `Port ${port} is already in use. Stop the existing process or set a different PORT.`
+          : `Failed to listen on port ${port}: ${err.message}`,
+      );
+      void db.$disconnect().finally(() => process.exit(1));
+      return;
+    }
+    console.log("TableTurn API ready on port " + port);
+  });
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () =>
       server.close(() => {
