@@ -1,0 +1,11 @@
+sku,brand,name,description,unit_price,app_price,prep_time,bases,hsr_available,whitefield_available,unavailable_reason
+BO101,Bowlful,Butter chicken rice bowl,"Rich makhani butter chicken over steamed rice",22000,26000,18 mins,"Makhani Gravy Base;Steamed Basmati Rice",true,true,
+BO102,Bowlful,Paneer makhani rice bowl,"Soft paneer cubes in makhani gravy",18000,22000,15 mins,"Makhani Gravy Base;Steamed Basmati Rice",true,true,
+BO102,Bowlful,Thai green curry bowl,"Coconut green curry with jasmine rice",24000,28000,20 mins,"Green Curry Base;Steamed Basmati Rice",true,false,Out of green curry paste
+BO104,BOWLFUL,"  Ghee rice chicken bowl  ","Homestyle chicken curry over ghee rice",₹210.00,pending,22 mins,"Ghee Rice Base",yes,no,Temporarily out of stock
+WR101,WrapStreet,Chicken wrap,"Grilled spiced chicken in a wheat wrap",16000,19500,12 mins,"Whole Wheat Wrap Sheet",true,true,
+WR102,WrapStreet,Paneer tikka wrap,"Char-grilled paneer tikka with mint chutney",15000,18500,12 mins,"Whole Wheat Wrap Sheet",true,true,
+WR103,WrapStreet,,"Missing dish name row",14000,17000,10 mins,"Whole Wheat Wrap Sheet",true,true,
+,WrapStreet,Negative price wrap,"Should be left out",-5000,10000,10 mins,"Whole Wheat Wrap Sheet",true,true,
+DD101,Desi Dabba,Veg mini thali,"Dal tadka, sabzi, rice and roti",abc,20000,15 mins,"Dal Tadka Base;Steamed Basmati Rice",true,true,
+BO101,Bowlful,Butter chicken rice bowl,"Duplicate row in same file",22000,26000,18 mins,"Makhani Gravy Base;Steamed Basmati Rice",true,true,
