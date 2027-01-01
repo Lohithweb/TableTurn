@@ -37,6 +37,7 @@ export type OrderReceipt = {
   source: OrderSource;
   kitchenId: KitchenId;
   status: string;
+  createdAt: string;
   items: OrderItemReceipt[];
   totalPaise: number;
 };
@@ -44,3 +45,7 @@ export interface OrderService {
   getMenu(kitchenId: KitchenId): Promise<Dish[]>;
   createOrder(input: CreateOrderRequest): Promise<OrderReceipt>;
 }
+export type KitchenRecoveryResponse = {
+  newTickets: OrderReceipt[];
+  refreshedTickets: OrderReceipt[];
+};
