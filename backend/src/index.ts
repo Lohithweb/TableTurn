@@ -251,12 +251,12 @@ app.get("/api/kitchens/:kitchenId/dishes", async (req, res) => {
 });
 
 // Recover new tickets and refresh existing ticket statuses.
-app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
+app.post("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
   const kitchenId = req.params.kitchenId;
 
   check(kitchens.includes(kitchenId), "Unknown kitchen.");
 
-  const afterId = req.query.afterId;
+  const afterId = req.body?.afterId;
 
   check(
     afterId === undefined ||
@@ -266,27 +266,24 @@ app.get("/api/kitchens/:kitchenId/orders/recovery", async (req, res) => {
     "Invalid last received order ID.",
   );
 
-  const knownOrderIdsParam = req.query.knownOrderIds;
+  const knownOrderIdsParam = req.body?.knownOrderIds;
 
   check(
     knownOrderIdsParam === undefined ||
-      (typeof knownOrderIdsParam === "string" &&
-        knownOrderIdsParam.length <= 30000),
-    "Invalid known ticket IDs.",
-  );
-
-  const knownOrderIds =
-    typeof knownOrderIdsParam === "string"
-      ? [...new Set(knownOrderIdsParam.split(",").filter(Boolean))]
-      : [];
-
-  check(
-    knownOrderIds.length <= 500 &&
-      knownOrderIds.every(
-        (id) => id.trim().length > 0 && id.length <= 150,
-      ),
+      (Array.isArray(knownOrderIdsParam) &&
+        knownOrderIdsParam.length <= 500 &&
+        knownOrderIdsParam.every(
+          (id) =>
+            typeof id === "string" &&
+            id.trim().length > 0 &&
+            id.length <= 150,
+        )),
     "Too many or invalid known ticket IDs.",
   );
+
+  const knownOrderIds = Array.isArray(knownOrderIdsParam)
+    ? [...new Set(knownOrderIdsParam)]
+    : [];
 
   // Validate the last received ticket.
   if (typeof afterId === "string") {

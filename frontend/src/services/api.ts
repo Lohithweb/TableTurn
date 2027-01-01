@@ -52,23 +52,15 @@ export async function recoverKitchenOrders(
   afterId?: string,
   knownOrderIds: string[] = [],
 ): Promise<KitchenRecoveryResponse> {
-  const params = new URLSearchParams();
-
-  if (afterId) {
-    params.set('afterId', afterId);
-  }
-
-  if (knownOrderIds.length > 0) {
-    params.set('knownOrderIds', knownOrderIds.join(','));
-  }
-
-  const query = params.toString() ? `?${params.toString()}` : '';
-
   const result = await request<KitchenRecoveryResponse>(
     '/api/kitchens/' +
       encodeURIComponent(kitchenId) +
-      '/orders/recovery' +
-      query,
+      '/orders/recovery',
+    {
+      ...(afterId ? { afterId } : {}),
+      knownOrderIds,
+    },
+    'POST',
   );
 
   if (
