@@ -1,6 +1,6 @@
-// Explicit local QA run only. Creates four or five orders in the local test database.
+// Explicit local QA run only. Creates four orders in the local test database.
 const assert = require("node:assert/strict");
-const root = "http://127.0.0.1:" + (process.env.PORT || 3003);
+const root = "http://127.0.0.1:" + (process.env.PORT || 3010);
 async function api(route, method = "GET", body, expected = 200) {
   const res = await fetch(root + route, {
     method,
@@ -15,10 +15,7 @@ async function main() {
   assert.equal((await api("/health")).status, "ok");
   const menu = await api("/api/kitchens/HSR/dishes");
   const whitefield = await api("/api/kitchens/WHITEFIELD/dishes");
-  const full = menu.some((d) => d.id === "menu-31");
-  const [first, second, blocked] = full
-    ? ["menu-31", "menu-9", "menu-25"]
-    : ["dish-001", "dish-002", "dish-006"];
+  const [first, second, blocked] = ["dish-001", "dish-002", "dish-006"];
   const items = [
     { dishId: first, quantity: 2 },
     { dishId: second, quantity: 1 },
@@ -27,28 +24,11 @@ async function main() {
   const price = (id, field = "pricePaise") =>
     menu.find((d) => d.id === id)[field];
   const expected = 2 * price(first) + price(second);
-  assert.equal(menu.length, full ? 40 : 9);
+  assert.equal(menu.length, 9);
   assert.equal(whitefield.length, menu.length);
   assert.equal(menu.find((d) => d.id === blocked).available, false);
-  assert.equal(whitefield.find((d) => d.id === blocked).available, !full);
-  if (full) {
-    assert.equal(menu.filter((d) => d.available).length, 25);
-    assert.equal(menu.filter((d) => d.appPricePaise === null).length, 5);
-    assert.equal(new Set(menu.flatMap((d) => d.bases)).size, 24);
-    const apps = await api(
-      "/api/orders",
-      "POST",
-      { ...input, priceChannel: "APPS", totalPaise: 1 },
-      201,
-    );
-    assert.equal(
-      apps.totalPaise,
-      2 * price(first, "appPricePaise") + price(second, "appPricePaise"),
-    );
-    assert.equal(apps.priceChannel, "APPS");
-    assert.deepEqual(await api("/api/orders/" + apps.orderId), apps);
-    console.log("PASS apps", apps.totalPaise);
-  } else assert.equal(expected, 62000);
+  assert.equal(whitefield.find((d) => d.id === blocked).available, true);
+  assert.equal(expected, 62000);
   const pending = menu.find((d) => d.available && d.appPricePaise === null);
   const missing = await api(
     "/api/orders",

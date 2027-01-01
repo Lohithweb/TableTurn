@@ -15,6 +15,36 @@ async function request<T>(path: string, data?: unknown): Promise<T> {
   if (result === null) throw new Error('Invalid API response. Check the API address.');
   return result as T;
 }
+export async function recoverKitchenOrders(
+  kitchenId: string,
+  afterId?: string,
+): Promise<OrderReceipt[]> {
+  const query = afterId
+    ? '?afterId=' + encodeURIComponent(afterId)
+    : '';
+
+  const tickets = await request<OrderReceipt[]>(
+    '/api/kitchens/' +
+      encodeURIComponent(kitchenId) +
+      '/orders/recovery' +
+      query,
+  );
+
+  if (
+    !Array.isArray(tickets) ||
+    tickets.some(
+      (ticket) =>
+        !ticket?.orderId ||
+        ticket.kitchenId !== kitchenId ||
+        typeof ticket.createdAt !== 'string' ||
+        !Array.isArray(ticket.items),
+    )
+  ) {
+    throw new Error('Unexpected kitchen recovery response.');
+  }
+
+  return tickets;
+}
 export const orderService: OrderService = {
   async getMenu(kitchenId) {
     const menu = await request<Dish[]>('/api/kitchens/'+encodeURIComponent(kitchenId)+'/dishes');

@@ -1,0 +1,8 @@
+PASS HSR station A and B both live in separate tabs
+A 09e79c2a-9814-4670-8729-75b67072d447 POST start to visible ticket 118.5 ms
+PASS A within two seconds, no refresh, isolated from B
+B 103a41c1-189b-4309-b7e5-a8572d899290 POST start to visible ticket 73.6 ms
+PASS B within two seconds, no refresh, isolated from A
+PASS all three live station criteria. Starting separate offline diagnostic.
+Offline order d89fc929-8986-40b2-b62d-03eb7fb4b598
+PASS offline order retrieved by API and restored once on A only
