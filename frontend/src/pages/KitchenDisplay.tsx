@@ -4,6 +4,8 @@ import { KITCHENS } from '../kitchens';
 import { recoverKitchenOrders } from '../services/api';
 import type { KitchenId, OrderReceipt } from '../types/order';
 
+const MAX_TICKETS = 500;
+
 export default function KitchenDisplay() {
   const [kitchenId, setKitchenId] = useState<KitchenId>('HSR');
   const [tickets, setTickets] = useState<OrderReceipt[]>([]);
@@ -72,8 +74,9 @@ export default function KitchenDisplay() {
         byId.set(ticket.orderId, ticket);
       });
 
-      const mergedTickets = Array.from(byId.values()).sort(
-        (a, b) => {
+      // Sort tickets and keep only the latest 500.
+      const mergedTickets = Array.from(byId.values())
+        .sort((a, b) => {
           const timeDifference =
             new Date(a.createdAt).getTime() -
             new Date(b.createdAt).getTime();
@@ -82,8 +85,8 @@ export default function KitchenDisplay() {
             timeDifference ||
             a.orderId.localeCompare(b.orderId)
           );
-        },
-      );
+        })
+        .slice(-MAX_TICKETS);
 
       ticketsRef.current = mergedTickets;
       setTickets(mergedTickets);
