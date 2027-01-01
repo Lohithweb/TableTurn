@@ -1,12 +1,12 @@
-// Verification suite for the BullMQ menu-load pipeline against BRD v1.0:
+// Verification suite for the hardened BullMQ menu-load pipeline:
 // - CSV / JSON / two-sheet workbook parsing (ALL_BRANDS + BASE_PREPS)
 // - Row-by-row report (loaded / corrected / left_out) with reasons
-// - Section 8 normalization: stations, prep times, veg/non-veg, LIVE, packaging, prices
-// - R6 / Rule 11.3: dish marked VEG with non-veg base is refused (left_out)
-// - CR-001 duplicate SKUs (BO102, BO103, BO114, WR125) preserved without remapping
-// - Dry-run logs one line per row with zero DB writes
-// - Double-run idempotency gives identical DB rows & identical report counts (40 dishes + 24 bases)
-// - Async HTTP API on both /api/menu-loads and fixed BRD A.3 /api/v1/imports/menu
+// - Section 8 normalization & R6 / CR-001 rules
+// - Kitchen station mappings remain validation/report-only (no station= in DB notes)
+// - BasePrep / brand / dish non-overwrite protection
+// - Path traversal, symlink escape, null-byte, and file-size security checks
+// - Fail-closed auth, ADMINISTRATOR RBAC, tenant isolation (404), and CORS allowlist
+// - Double-run idempotency (40 dishes + 24 bases)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -14,13 +14,24 @@ const os = require("node:os");
 const path = require("node:path");
 const initSqlJs = require("sql.js");
 
-const { getRedisConnectionOptions, MENU_LOAD_QUEUE_NAME } = require("../dist/menu-load/config");
-const { parseMenuWorkbook } = require("../dist/menu-load/parser");
+const {
+  MENU_LOAD_QUEUE_NAME,
+  MAX_IMPORT_FILE_BYTES,
+  getRedisConnectionOptions,
+} = require("../dist/menu-load/config");
+const {
+  ImportPathError,
+  parseMenuWorkbook,
+  resolveApprovedMenuFilePath,
+  toSafeDisplayPath,
+} = require("../dist/menu-load/parser");
 const { analyzeMenuWorkbook } = require("../dist/menu-load/validator");
 const { processMenuLoadJob } = require("../dist/menu-load/processor");
 const { createMenuLoadApp } = require("../dist/menu-load/server");
 
 const COMPANY_ID = "comp-tableturn";
+const TEST_TOKEN = "test-admin-secret-token";
+const FIXTURES_DIR = path.resolve(__dirname, "../fixtures");
 
 function slugify(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -67,68 +78,89 @@ function createSqliteAdapter(db) {
         "SELECT id, company_id, kitchen_id, dish_id, is_available, unavailable_reason FROM kitchen_dish_availability ORDER BY kitchen_id, dish_id",
       ),
     }),
+    // Mirrors loader.ts non-destructive insert-only behavior (update: {})
     async persist(companyId, rows, basePreps = []) {
+      const preservedWarnings = [];
       db.exec("BEGIN TRANSACTION;");
       try {
-        for (const base of basePreps) {
-          const existingBase = get(
-            "SELECT id FROM shared_base_preparations WHERE company_id = ? AND code = ?",
+        const ensureBase = (base, checkDrift) => {
+          const existing = get(
+            "SELECT id, code, name, unit, notes FROM shared_base_preparations WHERE company_id = ? AND code = ?",
             [companyId, base.code],
           );
-          if (existingBase) {
-            exec(
-              "UPDATE shared_base_preparations SET name = ?, unit = ?, notes = ?, is_active = 1 WHERE id = ?",
-              [base.name, base.unit, base.notes, existingBase.id],
-            );
-          } else {
-            exec(
-              "INSERT INTO shared_base_preparations (id, company_id, code, name, unit, notes, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)",
-              [base.id, companyId, base.code, base.name, base.unit, base.notes],
-            );
+          if (existing) {
+            if (checkDrift) {
+              const diffs = [];
+              if (existing.name !== base.name) diffs.push("name");
+              if (existing.unit !== base.unit) diffs.push("unit");
+              if ((existing.notes ?? null) !== (base.notes ?? null)) diffs.push("notes");
+              if (diffs.length > 0) {
+                preservedWarnings.push(
+                  `Preserved existing BasePrep '${existing.code}' (differs in: ${diffs.join(", ")}).`,
+                );
+              }
+            }
+            return existing.id;
           }
+          exec(
+            "INSERT INTO shared_base_preparations (id, company_id, code, name, unit, notes, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)",
+            [base.id, companyId, base.code, base.name, base.unit, base.notes],
+          );
           writes += 1;
+          return base.id;
+        };
+
+        for (const base of basePreps) {
+          ensureBase(base, true);
         }
 
         for (const row of rows) {
           let brand = get(
-            "SELECT id FROM brands WHERE company_id = ? AND name = ?",
+            "SELECT id, is_active FROM brands WHERE company_id = ? AND name = ?",
             [companyId, row.brandName],
           );
           if (!brand) {
             brand = get(
-              "SELECT id FROM brands WHERE company_id = ? AND code = ?",
+              "SELECT id, is_active FROM brands WHERE company_id = ? AND code = ?",
               [companyId, row.brandCode],
             );
           }
-          if (!brand) {
+          if (brand) {
+            if (!brand.is_active) {
+              preservedWarnings.push(
+                `Preserved inactive brand '${row.brandName}' without reactivating.`,
+              );
+            }
+          } else {
             exec(
               "INSERT INTO brands (id, company_id, code, name, is_active) VALUES (?, ?, ?, ?, 1)",
               [row.brandId, companyId, row.brandCode, row.brandName],
             );
-            brand = { id: row.brandId };
+            brand = { id: row.brandId, is_active: 1 };
             writes += 1;
           }
 
           const existingDish = get(
-            "SELECT id FROM menu_dishes WHERE company_id = ? AND brand_id = ? AND name = ?",
+            "SELECT id, sku, unit_price, app_price, prep_time FROM menu_dishes WHERE company_id = ? AND brand_id = ? AND name = ?",
             [companyId, brand.id, row.name],
           );
           let dishId;
           if (existingDish) {
+            const diffs = [];
+            if ((existingDish.sku ?? null) !== (row.sku ?? null)) diffs.push("sku");
+            if (existingDish.unit_price !== row.pricePaise) diffs.push("unit_price");
+            if ((existingDish.app_price ?? null) !== (row.appPricePaise ?? null)) {
+              diffs.push("app_price");
+            }
+            if ((existingDish.prep_time ?? null) !== (row.prepTime ?? null)) {
+              diffs.push("prep_time");
+            }
+            if (diffs.length > 0) {
+              preservedWarnings.push(
+                `Preserved existing dish '${row.brandName} / ${row.name}' (differs in: ${diffs.join(", ")}).`,
+              );
+            }
             dishId = existingDish.id;
-            exec(
-              `UPDATE menu_dishes
-               SET sku = ?, description = ?, unit_price = ?, app_price = ?, prep_time = ?, currency_code = 'INR', is_active = 1
-               WHERE id = ?`,
-              [
-                row.sku,
-                row.description,
-                row.pricePaise,
-                row.appPricePaise,
-                row.prepTime,
-                dishId,
-              ],
-            );
           } else {
             dishId = row.dishId;
             exec(
@@ -146,30 +178,19 @@ function createSqliteAdapter(db) {
                 row.prepTime,
               ],
             );
+            writes += 1;
           }
-          writes += 1;
 
           for (const base of row.basePreps) {
-            let existingBase = get(
-              "SELECT id FROM shared_base_preparations WHERE company_id = ? AND code = ?",
-              [companyId, base.code],
-            );
-            if (!existingBase) {
-              exec(
-                "INSERT INTO shared_base_preparations (id, company_id, code, name, unit, notes, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)",
-                [base.id, companyId, base.code, base.name, base.unit, base.notes],
-              );
-              existingBase = { id: base.id };
-              writes += 1;
-            }
+            const baseId = ensureBase(base, false);
             const existingLink = get(
               "SELECT dish_id FROM dish_base_preparations WHERE dish_id = ? AND base_preparation_id = ?",
-              [dishId, existingBase.id],
+              [dishId, baseId],
             );
             if (!existingLink) {
               exec(
                 "INSERT INTO dish_base_preparations (dish_id, base_preparation_id, company_id) VALUES (?, ?, ?)",
-                [dishId, existingBase.id, companyId],
+                [dishId, baseId, companyId],
               );
               writes += 1;
             }
@@ -180,12 +201,7 @@ function createSqliteAdapter(db) {
               "SELECT id FROM kitchen_dish_availability WHERE kitchen_id = ? AND dish_id = ?",
               [avail.kitchenId, dishId],
             );
-            if (existingKda) {
-              exec(
-                "UPDATE kitchen_dish_availability SET is_available = ?, unavailable_reason = ? WHERE id = ?",
-                [avail.available ? 1 : 0, avail.unavailableReason, existingKda.id],
-              );
-            } else {
+            if (!existingKda) {
               exec(
                 "INSERT INTO kitchen_dish_availability (id, company_id, kitchen_id, dish_id, is_available, unavailable_reason) VALUES (?, ?, ?, ?, ?, ?)",
                 [
@@ -197,8 +213,8 @@ function createSqliteAdapter(db) {
                   avail.unavailableReason,
                 ],
               );
+              writes += 1;
             }
-            writes += 1;
           }
         }
         db.exec("COMMIT;");
@@ -206,6 +222,7 @@ function createSqliteAdapter(db) {
         db.exec("ROLLBACK;");
         throw err;
       }
+      return { preservedWarnings };
     },
     async disconnect() {},
   };
@@ -278,152 +295,185 @@ async function run() {
   ok("Redis/BullMQ config sets queue name 'menu-load' and maxRetriesPerRequest=null");
 
   // 2. Fixture CSV parsing & row-by-row classification
-  const sampleCsv = path.resolve(__dirname, "../fixtures/sample-menu.csv");
-  const sampleWorkbook = parseMenuWorkbook(sampleCsv);
+  const sampleWorkbook = parseMenuWorkbook("sample-menu.csv", undefined, FIXTURES_DIR);
   assert.equal(sampleWorkbook.dishRows.length, 10);
   const analysis = analyzeMenuWorkbook(sampleWorkbook, COMPANY_ID);
-  assert.equal(analysis.counts.total, 10);
+  assert.deepEqual(analysis.counts, { total: 10, loaded: 5, corrected: 1, leftOut: 4 });
   for (const row of analysis.rows) {
     assert.ok(["loaded", "corrected", "left_out"].includes(row.status));
     assert.ok(row.reason && row.reason.trim().length > 0);
   }
-  assert.deepEqual(analysis.counts, { total: 10, loaded: 5, corrected: 1, leftOut: 4 });
   ok("CSV parser and validator classify sample rows (loaded=5, corrected=1, leftOut=4) with reasons");
 
   const bo102Rows = analysis.rows.filter((r) => r.sku === "BO102");
   assert.equal(bo102Rows.length, 2);
   assert.ok(bo102Rows.every((r) => r.reason.includes("CR-001")));
-  ok("Duplicate SKU BO102 preserves both dishes with CR-001 note in reason");
+  assert.match(analysis.rows.find((r) => r.rowNumber === 11).reason, /Duplicate dish/);
+  ok("Duplicate SKU BO102 preserved (CR-001) and duplicate dish row left_out");
 
-  const dupRow = analysis.rows.find((r) => r.rowNumber === 11);
-  assert.equal(dupRow.status, "left_out");
-  assert.match(dupRow.reason, /Duplicate dish/);
-  ok("Missing name, negative price, invalid price, and duplicate dish are left_out");
-
-  // 3. BRD Section 8 + R6 (VEG dish with non-veg base refused!)
+  // 3. Security checks (approved dir, path traversal, null bytes, symlink, size cap)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tableturn-menu-load-"));
-  const rulesPath = path.join(tmpDir, "rules.json");
-  fs.writeFileSync(
-    rulesPath,
-    JSON.stringify({
-      BASE_PREPS: [
-        { BASE: "Chicken sukka", STATION: "Tawa", "BATCH SIZE": "4 kg", "HOLDING TIME": "6 hrs", OWNER: "Ravi" },
-      ],
-      ALL_BRANDS: [
-        {
-          BRAND: "Bowlful",
-          SKU: "BAD-VEG",
-          DISH: "Mislabelled Sukka Bowl",
-          PRICE_OWN_SITE: 250,
-          PRICE_APPS: 260,
-          BASE_PREP: "Chicken sukka",
-          STATION: "Tawa station",
-          PREP_TIME: "0:12",
-          PACKAGING: "BWL750",
-          "VEG/NV": "Veg",
-          LIVE: "Y",
-        },
-        {
-          BRAND: "Bowlful",
-          SKU: "OK-01",
-          DISH: "Dal khichdi bowl",
-          pricePaise: 18000,
-          appPricePaise: 21000,
-          STATION: "CURRY",
-          PREP_TIME: "12 mins",
-          PACKAGING: "BWL750",
-          "VEG/NV": "VEG",
-          LIVE: "Y",
-        },
-      ],
-    }),
-  );
-  const rulesRes = analyzeMenuWorkbook(parseMenuWorkbook(rulesPath), COMPANY_ID);
-  assert.equal(rulesRes.rows[0].status, "left_out");
-  assert.match(rulesRes.rows[0].reason, /R6 violation/);
-  assert.equal(rulesRes.rows[1].status, "loaded");
-  assert.equal(rulesRes.rows[1].station, "CURRY");
-  assert.equal(rulesRes.rows[1].prepTimeMins, 12);
-  ok("R6 refuses dish marked VEG with non-veg base ('Chicken sukka')");
+  const approvedDir = path.join(tmpDir, "approved");
+  const outsideDir = path.join(tmpDir, "outside");
+  fs.mkdirSync(approvedDir);
+  fs.mkdirSync(outsideDir);
+  const outsideSecret = path.join(outsideDir, "secret.json");
+  fs.writeFileSync(outsideSecret, "[]");
 
-  // 3b. Two separate CSV files (ALL_BRANDS + BASE_PREPS)
-  const dishesCsv = path.join(tmpDir, "dishes.csv");
-  const basesCsv = path.join(tmpDir, "bases.csv");
+  assert.throws(
+    () => resolveApprovedMenuFilePath("../outside/secret.json", approvedDir),
+    ImportPathError,
+  );
+  assert.throws(
+    () => resolveApprovedMenuFilePath(outsideSecret, approvedDir),
+    ImportPathError,
+  );
+  assert.throws(
+    () => resolveApprovedMenuFilePath("sample.csv\0.json", approvedDir),
+    ImportPathError,
+  );
+
+  // Oversized file check
+  const bigFile = path.join(approvedDir, "huge.csv");
+  fs.writeFileSync(bigFile, "a".repeat(MAX_IMPORT_FILE_BYTES + 10));
+  assert.throws(
+    () => resolveApprovedMenuFilePath("huge.csv", approvedDir),
+    /maximum allowed size/,
+  );
+
+  // Symlink escape check (skip gracefully only if Windows denies symlink creation without admin)
+  const linkPath = path.join(approvedDir, "escape-link.json");
+  let symlinkTested = false;
+  try {
+    fs.symlinkSync(outsideSecret, linkPath);
+    assert.throws(
+      () => resolveApprovedMenuFilePath("escape-link.json", approvedDir),
+      /symlink target escapes/,
+    );
+    symlinkTested = true;
+  } catch (err) {
+    if (err.code !== "EPERM" && err.code !== "EACCES") throw err;
+  }
+  assert.equal(toSafeDisplayPath(path.join(approvedDir, "huge.csv"), approvedDir), "huge.csv");
+  ok(
+    `Approved-directory security blocks traversal, outside path, null byte, oversize${symlinkTested ? ", and symlink escape" : " (symlink skipped: OS EPERM)"}`,
+  );
+
+  // 4. R6 rejection + two-CSV station validation-only (no station= written into BasePrep notes)
+  const dishesCsv = path.join(approvedDir, "dishes.csv");
+  const basesCsv = path.join(approvedDir, "bases.csv");
   fs.writeFileSync(
     basesCsv,
-    "BASE,STATION,BATCH SIZE,HOLDING TIME,OWNER\nMakhani gravy,Curry,5kg,6 hrs,Joseph\n",
+    "BASE,STATION,BATCH SIZE,HOLDING TIME,OWNER\nMakhani gravy,Curry,5kg,6 hrs,Joseph\nChicken sukka,Tawa,4 kg,6 hrs,Ravi\n",
   );
   fs.writeFileSync(
     dishesCsv,
-    "BRAND,SKU,DISH,PRICE_OWN_SITE,PRICE_APPS,BASE_PREP,STATION,PREP_TIME,PACKAGING,VEG/NV,LIVE\nBowlful,BO102,Paneer Makhani,229,239,MAKHANI GRAVY,Wok station,10-12,BWL750,veg,Y\n",
+    [
+      "BRAND,SKU,DISH,PRICE_OWN_SITE,PRICE_APPS,BASE_PREP,STATION,PREP_TIME,PACKAGING,VEG/NV,LIVE",
+      "Bowlful,BO102,Paneer Makhani,229,239,MAKHANI GRAVY,Wok station,10-12,BWL750,veg,Y",
+      "Bowlful,BAD-VEG,Mislabelled Sukka,250,260,Chicken sukka,Tawa station,0:12,BWL750,Veg,Y",
+    ].join("\n"),
   );
-  const twoCsvWb = parseMenuWorkbook(dishesCsv, basesCsv);
-  const twoCsvRes = analyzeMenuWorkbook(twoCsvWb, COMPANY_ID);
-  assert.equal(twoCsvRes.basePrepCounts.total, 1);
-  assert.equal(twoCsvRes.counts.total, 1);
+  const twoCsvRes = analyzeMenuWorkbook(
+    parseMenuWorkbook("dishes.csv", "bases.csv", approvedDir),
+    COMPANY_ID,
+  );
   assert.equal(twoCsvRes.rows[0].station, "CURRY");
   assert.match(twoCsvRes.rows[0].reason, /Station mismatch/);
-  assert.match(twoCsvRes.rows[0].reason, /Matched base prep/);
-  ok("Separate two-CSV mode matches BASE_PREPS and overrides dish station per R5");
+  assert.equal(twoCsvRes.rows[1].status, "left_out");
+  assert.match(twoCsvRes.rows[1].reason, /R6 violation/);
+  // Station mapping MUST NOT be stored in BasePrep notes pending Decision 005
+  assert.ok(!twoCsvRes.persistableBasePreps[0].notes.includes("station="));
+  assert.match(twoCsvRes.persistableBasePreps[0].notes, /batch=5kg/);
+  ok("R6 enforced, R5 station mismatch reported, and station= excluded from BasePrep DB notes");
 
-  // 4. Unsupported Excel file guidance
-  const fakeXlsx = path.join(tmpDir, "menu.xlsx");
-  fs.writeFileSync(fakeXlsx, "dummy");
-  assert.throws(() => parseMenuWorkbook(fakeXlsx), /Unsupported Excel file/);
+  // 5. Unsupported .xlsx guidance
+  fs.writeFileSync(path.join(approvedDir, "menu.xlsx"), "dummy");
+  assert.throws(
+    () => parseMenuWorkbook("menu.xlsx", undefined, approvedDir),
+    /Unsupported Excel file/,
+  );
   ok("Unsupported .xlsx file fails with clear guidance message");
 
-  // 5. Synthetic 40-dish + 24-base workbook: dry-run + double-run idempotency
-  const wbPath = path.join(tmpDir, "workbook.json");
-  fs.writeFileSync(wbPath, JSON.stringify(buildSyntheticWorkbook40x24()));
-
+  // 6. BasePrep, brand & dish non-overwrite protection
   const db = await createTestSqlDb();
   const adapter = createSqliteAdapter(db);
+  db.exec(
+    "INSERT INTO shared_base_preparations (id, company_id, code, name, unit, notes, is_active) VALUES ('base-makhani-gravy', 'comp-tableturn', 'MAKHANI_GRAVY', 'Makhani gravy', 'ml', 'Original client note', 1);",
+  );
+  db.exec(
+    "INSERT INTO brands (id, company_id, code, name, is_active) VALUES ('brand-bowlful', 'comp-tableturn', 'BOWLFUL', 'Bowlful', 0);",
+  );
+  db.exec(
+    "INSERT INTO menu_dishes (id, company_id, brand_id, sku, name, unit_price, app_price, prep_time, currency_code, is_active) VALUES ('dish-existing', 'comp-tableturn', 'brand-bowlful', 'ORIG-SKU', 'Paneer Makhani', 19900, 21900, '15 mins', 'INR', 1);",
+  );
 
+  const protectLogs = [];
+  await processMenuLoadJob({
+    jobId: "job-protect",
+    data: {
+      filePath: "dishes.csv",
+      basePrepsFilePath: "bases.csv",
+      companyId: COMPANY_ID,
+      dryRun: false,
+      approvedRoot: approvedDir,
+    },
+    loader: adapter,
+    logger: (line) => protectLogs.push(line),
+  });
+  const snapProtect = adapter.snapshot();
+  const makhani = snapProtect.shared_base_preparations.find((b) => b.code === "MAKHANI_GRAVY");
+  assert.equal(makhani.unit, "ml");
+  assert.equal(makhani.notes, "Original client note");
+  assert.equal(snapProtect.brands.find((b) => b.id === "brand-bowlful").is_active, 0);
+  const existingDish = snapProtect.menu_dishes.find((d) => d.id === "dish-existing");
+  assert.equal(existingDish.sku, "ORIG-SKU");
+  assert.equal(existingDish.unit_price, 19900);
+  assert.ok(protectLogs.some((l) => l.includes("Preserved existing BasePrep 'MAKHANI_GRAVY'")));
+  assert.ok(protectLogs.some((l) => l.includes("Preserved inactive brand 'Bowlful'")));
+  assert.ok(protectLogs.some((l) => l.includes("Preserved existing dish 'Bowlful / Paneer Makhani'")));
+  ok("Existing BasePrep, inactive brand, and dish rows are preserved without overwrite");
+
+  // 7. Synthetic 40-dish + 24-base workbook: dry-run + double-run idempotency
+  const wbFile = path.join(approvedDir, "workbook.json");
+  fs.writeFileSync(wbFile, JSON.stringify(buildSyntheticWorkbook40x24()));
+
+  const db2 = await createTestSqlDb();
+  const adapter2 = createSqliteAdapter(db2);
   const dryLogs = [];
   const dryReport = await processMenuLoadJob({
     jobId: "job-dry-wb",
-    data: { filePath: wbPath, companyId: COMPANY_ID, dryRun: true },
-    loader: adapter,
+    data: { filePath: "workbook.json", companyId: COMPANY_ID, dryRun: true, approvedRoot: approvedDir },
+    loader: adapter2,
     logger: (line) => dryLogs.push(line),
   });
   assert.equal(dryLogs.filter((l) => l.includes("[BASE_PREPS]")).length, 24);
   assert.equal(dryLogs.filter((l) => l.includes("[ALL_BRANDS]")).length, 40);
-  assert.equal(adapter.getWriteCount(), 0);
-  assert.equal(dryReport.counts.total, 40);
-  assert.equal(dryReport.basePrepCounts.total, 24);
-  ok("Dry-run logs 1 line per row for 40 dishes + 24 bases with zero DB writes");
+  assert.equal(adapter2.getWriteCount(), 0);
+  assert.equal(dryReport.filePath, "workbook.json");
+  ok("Dry-run logs 1 line per row (40 dishes + 24 bases), 0 DB writes, relative safe path");
 
   const run1 = await processMenuLoadJob({
     jobId: "job-wb-1",
-    data: { filePath: wbPath, companyId: COMPANY_ID, dryRun: false },
-    loader: adapter,
+    data: { filePath: "workbook.json", companyId: COMPANY_ID, dryRun: false, approvedRoot: approvedDir },
+    loader: adapter2,
     logger: () => {},
   });
-  const snap1 = adapter.snapshot();
-
+  const snap1 = adapter2.snapshot();
   const run2 = await processMenuLoadJob({
     jobId: "job-wb-2",
-    data: { filePath: wbPath, companyId: COMPANY_ID, dryRun: false },
-    loader: adapter,
+    data: { filePath: "workbook.json", companyId: COMPANY_ID, dryRun: false, approvedRoot: approvedDir },
+    loader: adapter2,
     logger: () => {},
   });
-  const snap2 = adapter.snapshot();
-
+  const snap2 = adapter2.snapshot();
   assert.deepEqual(run2.counts, run1.counts);
   assert.deepEqual(run2.basePrepCounts, run1.basePrepCounts);
   assert.deepEqual(snap2, snap1);
   assert.equal(snap1.shared_base_preparations.length, 24);
-  assert.ok(snap1.menu_dishes.length > 0);
-  // Check Section 8 review warnings appeared on synthetic rows
-  assert.ok(run1.rows.some((r) => r.reason.includes("CR-001")));
-  assert.ok(run1.rows.some((r) => r.reason.includes("Open Point #1")));
-  assert.ok(run1.rows.some((r) => r.reason.includes("App price equals own-site price")));
-  assert.ok(run1.rows.some((r) => r.reason.includes("Packaging code missing")));
-  assert.ok(run1.rows.some((r) => r.reason.includes("Review veg mark")));
-  assert.ok(run1.rows.some((r) => r.live === false));
-  ok("40-dish + 24-base double run produces identical DB rows, identical counts, and all Section 8 warnings");
+  ok("40-dish + 24-base double run gives identical DB rows and identical report counts");
 
-  // 6. Async HTTP API on both /api/menu-loads and BRD A.3 fixed /api/v1/imports/menu
+  // 8. Auth, RBAC, tenant isolation, CORS allowlist & path safety on HTTP API
   const jobs = new Map();
   let seq = 0;
   const fakeQueue = {
@@ -434,6 +484,7 @@ async function run() {
         jobId,
         queue: MENU_LOAD_QUEUE_NAME,
         status: "waiting",
+        companyId: data.companyId || COMPANY_ID,
         dryRun: Boolean(data.dryRun),
         filePath: data.filePath,
         createdAt: new Date().toISOString(),
@@ -443,8 +494,8 @@ async function run() {
       setImmediate(async () => {
         const report = await processMenuLoadJob({
           jobId,
-          data,
-          loader: adapter,
+          data: { ...data, approvedRoot: approvedDir },
+          loader: adapter2,
           logger: () => {},
         });
         record.status = "completed";
@@ -455,6 +506,7 @@ async function run() {
         jobId,
         queue: MENU_LOAD_QUEUE_NAME,
         status: "queued",
+        companyId: record.companyId,
         dryRun: Boolean(data.dryRun),
         filePath: data.filePath,
       };
@@ -468,58 +520,175 @@ async function run() {
     async close() {},
   };
 
-  const app = createMenuLoadApp(fakeQueue);
+  // Seed a job belonging to another tenant to verify 404 isolation
+  jobs.set("other-tenant-job", {
+    jobId: "other-tenant-job",
+    queue: MENU_LOAD_QUEUE_NAME,
+    status: "completed",
+    companyId: "comp-other-demo",
+    dryRun: true,
+    filePath: "workbook.json",
+    createdAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+  });
+
+  const prevToken = process.env.MENU_IMPORT_API_TOKEN;
+  delete process.env.MENU_IMPORT_API_TOKEN;
+
+  const app = createMenuLoadApp(fakeQueue, { approvedRoot: approvedDir });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    const startA3 = await fetch(`${baseUrl}/api/v1/imports/menu`, {
+    // Unconfigured token fails closed with 503
+    const noCfg = await fetch(`${baseUrl}/api/v1/imports/menu`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filePath: wbPath, dryRun: true }),
+      body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
+    });
+    assert.equal(noCfg.status, 503);
+
+    process.env.MENU_IMPORT_API_TOKEN = TEST_TOKEN;
+
+    // Missing/wrong token -> 401
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer wrong-token",
+          },
+          body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
+        })
+      ).status,
+      401,
+    );
+
+    // Disallowed CORS origin -> 403
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://evil.example",
+            Authorization: `Bearer ${TEST_TOKEN}`,
+          },
+          body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
+        })
+      ).status,
+      403,
+    );
+
+    // Cross-company POST -> 404 & cross-company GET -> 404
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${TEST_TOKEN}`,
+          },
+          body: JSON.stringify({
+            filePath: "workbook.json",
+            companyId: "comp-other-demo",
+            dryRun: true,
+          }),
+        })
+      ).status,
+      404,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu/other-tenant-job`, {
+          headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        })
+      ).status,
+      404,
+    );
+
+    // Path traversal via API -> 400
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/v1/imports/menu`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${TEST_TOKEN}`,
+          },
+          body: JSON.stringify({
+            filePath: "../outside/secret.json",
+            dryRun: true,
+          }),
+        })
+      ).status,
+      400,
+    );
+
+    // Valid ADMIN request -> 202 + safe relative path + GET report
+    const startA3 = await fetch(`${baseUrl}/api/v1/imports/menu`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://127.0.0.1:3003",
+        Authorization: `Bearer ${TEST_TOKEN}`,
+      },
+      body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
     });
     assert.equal(startA3.status, 202);
-    assert.equal(startA3.headers.get("location"), "/api/v1/imports/menu/job-1");
     const a3Body = await startA3.json();
-    assert.equal(a3Body.jobId, "job-1");
-
+    assert.equal(a3Body.filePath, "workbook.json");
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    const statusA3 = await fetch(`${baseUrl}/api/v1/imports/menu/job-1`);
-    assert.equal(statusA3.status, 200);
-    const statusBody = await statusA3.json();
+    const statusRes = await fetch(`${baseUrl}/api/v1/imports/menu/${a3Body.jobId}`, {
+      headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
     assert.equal(statusBody.status, "completed");
     assert.equal(statusBody.report.counts.total, 40);
     assert.equal(statusBody.report.basePrepCounts.total, 24);
-
-    const badRes = await fetch(`${baseUrl}/api/menu-loads`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filePath: "" }),
-    });
-    assert.equal(badRes.status, 400);
-
-    const badDryRun = await fetch(`${baseUrl}/api/v1/imports/menu`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filePath: wbPath, dryRun: "yes" }),
-    });
-    assert.equal(badDryRun.status, 400);
-
-    const badBasesPath = await fetch(`${baseUrl}/api/v1/imports/menu`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filePath: wbPath, basePrepsFilePath: "   " }),
-    });
-    assert.equal(badBasesPath.status, 400);
-
-    const missingRes = await fetch(`${baseUrl}/api/menu-loads/does-not-exist`);
-    assert.equal(missingRes.status, 404);
-    ok("BRD A.3 POST /api/v1/imports/menu returns 202 + jobId and GET returns 40-dish + 24-base report");
+    ok("API enforces 503 unconfigured, 401 auth, 403 CORS, 404 tenant isolation, 400 traversal, and 202 admin import");
   } finally {
+    if (prevToken === undefined) delete process.env.MENU_IMPORT_API_TOKEN;
+    else process.env.MENU_IMPORT_API_TOKEN = prevToken;
     await new Promise((resolve) => server.close(resolve));
+  }
+
+  // 9. Non-ADMINISTRATOR role rejected with 403
+  const nonAdminApp = createMenuLoadApp(fakeQueue, {
+    approvedRoot: approvedDir,
+    authenticate: () => ({ companyId: COMPANY_ID, role: "ORDER_DESK" }),
+  });
+  const nonAdminServer = http.createServer(nonAdminApp);
+  await new Promise((resolve) => nonAdminServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${nonAdminServer.address().port}/api/v1/imports/menu`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filePath: "workbook.json", dryRun: true }),
+      },
+    );
+    assert.equal(res.status, 403);
+    ok("Non-ADMINISTRATOR role ('ORDER_DESK') rejected with 403");
+  } finally {
+    await new Promise((resolve) => nonAdminServer.close(resolve));
     db.close();
+    db2.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 

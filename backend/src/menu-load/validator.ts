@@ -352,13 +352,11 @@ function parseAvailabilityFlag(
 }
 
 function buildBaseNotes(parts: {
-  station: CanonicalStation | null;
   batchSize: string | null;
   holdingTime: string | null;
   owner: string | null;
 }): string | null {
   const entries: string[] = [];
-  if (parts.station) entries.push(`station=${parts.station}`);
   if (parts.batchSize) entries.push(`batch=${parts.batchSize}`);
   if (parts.holdingTime) entries.push(`holding=${parts.holdingTime}`);
   if (parts.owner) entries.push(`owner=${parts.owner}`);
@@ -506,7 +504,6 @@ function analyzeBasePrepRows(rawBaseRows: RawMenuRow[]): {
       holdingTime,
       owner,
       notes: buildBaseNotes({
-        station: stationRes.value,
         batchSize,
         holdingTime,
         owner,

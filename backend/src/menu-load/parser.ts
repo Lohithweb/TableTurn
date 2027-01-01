@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { MAX_IMPORT_FILE_BYTES, getApprovedImportDir } from "./config";
 import type { ParsedMenuWorkbook, RawMenuRow } from "./types";
 
 /**
@@ -154,22 +155,94 @@ function parseJsonWorkbook(content: string): ParsedMenuWorkbook {
   );
 }
 
-export function resolveMenuFilePath(inputPath: string): string {
-  if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
-    throw new Error("Menu filePath must be a non-empty string.");
-  }
-  return path.resolve(inputPath.trim());
+function isInsideRoot(rootReal: string, targetPath: string): boolean {
+  const normalizedRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+  const normalizedTarget = process.platform === "win32" ? targetPath.toLowerCase() : targetPath;
+  return (
+    normalizedTarget === normalizedRoot ||
+    normalizedTarget.startsWith(normalizedRoot + path.sep)
+  );
 }
 
-function readCheckedFile(filePath: string): { ext: string; content: string } {
-  const resolved = resolveMenuFilePath(filePath);
-  if (!fs.existsSync(resolved)) {
-    throw new Error(`Menu file not found: ${resolved}`);
+export class ImportPathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImportPathError";
   }
-  const stat = fs.statSync(resolved);
+}
+
+export function resolveApprovedMenuFilePath(
+  inputPath: string,
+  approvedRoot: string = getApprovedImportDir(),
+): string {
+  if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
+    throw new ImportPathError("Menu filePath must be a non-empty string.");
+  }
+  const raw = inputPath.trim();
+  if (raw.includes("\0")) {
+    throw new ImportPathError("Menu filePath contains invalid characters.");
+  }
+
+  if (!fs.existsSync(approvedRoot)) {
+    throw new ImportPathError("Approved menu import directory does not exist.");
+  }
+  const rootReal = fs.realpathSync(approvedRoot);
+  const candidate = path.resolve(rootReal, raw);
+
+  if (!isInsideRoot(rootReal, candidate) || candidate === rootReal) {
+    throw new ImportPathError(
+      "Menu file path must stay inside the approved import directory.",
+    );
+  }
+
+  if (!fs.existsSync(candidate)) {
+    throw new ImportPathError("Menu file not found inside the approved import directory.");
+  }
+
+  // Resolve symlinks and verify the real target still lives inside approvedRoot.
+  const targetReal = fs.realpathSync(candidate);
+  if (!isInsideRoot(rootReal, targetReal) || targetReal === rootReal) {
+    throw new ImportPathError(
+      "Menu file symlink target escapes the approved import directory.",
+    );
+  }
+
+  const stat = fs.statSync(targetReal);
   if (!stat.isFile()) {
-    throw new Error(`Menu path is not a file: ${resolved}`);
+    throw new ImportPathError("Menu path must point to a regular file.");
   }
+  if (stat.size > MAX_IMPORT_FILE_BYTES) {
+    throw new ImportPathError(
+      `Menu file exceeds maximum allowed size (${MAX_IMPORT_FILE_BYTES} bytes).`,
+    );
+  }
+
+  return targetReal;
+}
+
+export function toSafeDisplayPath(
+  resolvedPath: string,
+  approvedRoot: string = getApprovedImportDir(),
+): string {
+  try {
+    const rootReal = fs.existsSync(approvedRoot)
+      ? fs.realpathSync(approvedRoot)
+      : path.resolve(approvedRoot);
+    const rel = path.relative(rootReal, resolvedPath);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return rel.split(path.sep).join("/");
+    }
+  } catch {
+    // Fall back to basename only.
+  }
+  return path.basename(resolvedPath);
+}
+
+function readCheckedFile(
+  filePath: string,
+  approvedRoot: string,
+): { ext: string; content: string } {
+  const resolved = resolveApprovedMenuFilePath(filePath, approvedRoot);
   return {
     ext: path.extname(resolved).toLowerCase(),
     content: fs.readFileSync(resolved, "utf-8"),
@@ -179,8 +252,9 @@ function readCheckedFile(filePath: string): { ext: string; content: string } {
 export function parseMenuWorkbook(
   filePath: string,
   basePrepsFilePath?: string,
+  approvedRoot: string = getApprovedImportDir(),
 ): ParsedMenuWorkbook {
-  const { ext, content } = readCheckedFile(filePath);
+  const { ext, content } = readCheckedFile(filePath, approvedRoot);
   let workbook: ParsedMenuWorkbook;
 
   if (ext === ".csv") {
@@ -198,7 +272,7 @@ export function parseMenuWorkbook(
   }
 
   if (basePrepsFilePath) {
-    const baseFile = readCheckedFile(basePrepsFilePath);
+    const baseFile = readCheckedFile(basePrepsFilePath, approvedRoot);
     if (baseFile.ext === ".csv") {
       workbook.basePrepRows = parseCsvFile(baseFile.content);
     } else if (baseFile.ext === ".json") {

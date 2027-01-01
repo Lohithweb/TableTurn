@@ -16,6 +16,7 @@ export interface MenuLoadQueueClient {
     jobId: string;
     queue: string;
     status: "queued";
+    companyId: string;
     dryRun: boolean;
     filePath: string;
     basePrepsFilePath?: string;
@@ -53,6 +54,7 @@ export function createMenuLoadQueue(
         jobId: String(job.id),
         queue: queueName,
         status: "queued" as const,
+        companyId: payload.companyId || DEFAULT_COMPANY_ID,
         dryRun: Boolean(payload.dryRun),
         filePath: payload.filePath,
         ...(payload.basePrepsFilePath
@@ -71,6 +73,7 @@ export function createMenuLoadQueue(
         jobId: String(job.id),
         queue: queueName,
         status: state,
+        companyId: job.data.companyId || DEFAULT_COMPANY_ID,
         dryRun: Boolean(job.data.dryRun),
         filePath: job.data.filePath,
         ...(job.data.basePrepsFilePath

@@ -109,12 +109,14 @@ export interface MenuLoadJobData {
   basePrepsFilePath?: string;
   companyId?: string;
   dryRun?: boolean;
+  approvedRoot?: string;
 }
 
 export interface MenuLoadJobStatusResponse {
   jobId: string;
   queue: string;
   status: string;
+  companyId: string;
   dryRun: boolean;
   filePath: string;
   basePrepsFilePath?: string;

@@ -1,6 +1,10 @@
-import { DEFAULT_COMPANY_ID } from "./config";
+import { DEFAULT_COMPANY_ID, getApprovedImportDir } from "./config";
 import type { MenuLoadPersistenceAdapter } from "./loader";
-import { parseMenuWorkbook, resolveMenuFilePath } from "./parser";
+import {
+  parseMenuWorkbook,
+  resolveApprovedMenuFilePath,
+  toSafeDisplayPath,
+} from "./parser";
 import type { MenuLoadJobData, MenuLoadReport } from "./types";
 import { analyzeMenuWorkbook } from "./validator";
 
@@ -13,9 +17,9 @@ export interface ProcessMenuLoadOptions {
 
 /**
  * Core background job processor used by the BullMQ worker.
- * - Reads ALL_BRANDS (and optional BASE_PREPS) menu file (.csv / .json)
+ * - Enforces approved-directory path checks for ALL_BRANDS and BASE_PREPS files
  * - Logs one structured line per row across both sheets
- * - When dryRun is false, persists base preps and valid dishes idempotently
+ * - When dryRun is false, persists new records without overwriting existing client data
  * - Returns the complete row-by-row report with summary counts
  */
 export async function processMenuLoadJob(
@@ -24,12 +28,18 @@ export async function processMenuLoadJob(
   const { jobId, data, loader, logger = console.log } = options;
   const companyId = data.companyId || DEFAULT_COMPANY_ID;
   const dryRun = Boolean(data.dryRun);
-  const filePath = resolveMenuFilePath(data.filePath);
-  const basePrepsFilePath = data.basePrepsFilePath
-    ? resolveMenuFilePath(data.basePrepsFilePath)
+  const approvedRoot = data.approvedRoot || getApprovedImportDir();
+
+  const resolvedFilePath = resolveApprovedMenuFilePath(data.filePath, approvedRoot);
+  const resolvedBasesPath = data.basePrepsFilePath
+    ? resolveApprovedMenuFilePath(data.basePrepsFilePath, approvedRoot)
+    : undefined;
+  const safeFilePath = toSafeDisplayPath(resolvedFilePath, approvedRoot);
+  const safeBasesPath = resolvedBasesPath
+    ? toSafeDisplayPath(resolvedBasesPath, approvedRoot)
     : undefined;
 
-  const workbook = parseMenuWorkbook(filePath, basePrepsFilePath);
+  const workbook = parseMenuWorkbook(resolvedFilePath, resolvedBasesPath, approvedRoot);
   const analysis = analyzeMenuWorkbook(workbook, companyId);
 
   const modeTag = dryRun ? "dry-run" : "apply";
@@ -52,17 +62,20 @@ export async function processMenuLoadJob(
     if (!loader) {
       throw new Error("A persistence loader is required when dryRun is false.");
     }
-    await loader.persist(
+    const result = await loader.persist(
       companyId,
       analysis.persistableRows,
       analysis.persistableBasePreps,
     );
+    for (const warning of result?.preservedWarnings ?? []) {
+      logger(`[menu-load:${jobId}] [${modeTag}] [preserved] ${warning}`);
+    }
   }
 
   const report: MenuLoadReport = {
     jobId,
-    filePath,
-    ...(basePrepsFilePath ? { basePrepsFilePath } : {}),
+    filePath: safeFilePath,
+    ...(safeBasesPath ? { basePrepsFilePath: safeBasesPath } : {}),
     companyId,
     dryRun,
     generatedAt: new Date().toISOString(),

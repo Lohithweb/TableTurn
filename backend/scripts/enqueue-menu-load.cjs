@@ -3,6 +3,10 @@
 //   node scripts/enqueue-menu-load.cjs fixtures/sample-menu.csv --dry-run
 //   node scripts/enqueue-menu-load.cjs dishes.csv --bases bases.csv --wait
 const path = require("node:path");
+const {
+  resolveApprovedMenuFilePath,
+  toSafeDisplayPath,
+} = require("../dist/menu-load/parser");
 const { createMenuLoadQueue } = require("../dist/menu-load/queue");
 
 async function sleep(ms) {
@@ -33,8 +37,14 @@ async function main() {
     return;
   }
 
-  const filePath = path.resolve(fileArg);
-  const basePrepsFilePath = basesArg ? path.resolve(basesArg) : undefined;
+  const resolvedFile = resolveApprovedMenuFilePath(path.resolve(fileArg));
+  const resolvedBases = basesArg
+    ? resolveApprovedMenuFilePath(path.resolve(basesArg))
+    : undefined;
+  const filePath = toSafeDisplayPath(resolvedFile);
+  const basePrepsFilePath = resolvedBases
+    ? toSafeDisplayPath(resolvedBases)
+    : undefined;
   const queue = createMenuLoadQueue();
 
   try {
