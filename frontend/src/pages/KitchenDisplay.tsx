@@ -4,6 +4,8 @@ import { KITCHENS } from '../kitchens';
 import { recoverKitchenOrders } from '../services/api';
 import type { KitchenId, OrderReceipt } from '../types/order';
 
+const MAX_TICKETS = 500;
+
 export default function KitchenDisplay() {
   const [kitchenId, setKitchenId] = useState<KitchenId>('HSR');
   const [tickets, setTickets] = useState<OrderReceipt[]>([]);
@@ -36,7 +38,6 @@ export default function KitchenDisplay() {
         lastReceivedIdRef.current,
       );
 
-      // Ignore results if the user changed kitchens during the request.
       if (currentKitchenRef.current !== kitchenId) {
         return;
       }
@@ -51,16 +52,18 @@ export default function KitchenDisplay() {
             byId.set(ticket.orderId, ticket);
           });
 
-          return Array.from(byId.values()).sort((a, b) => {
-            const timeDifference =
-              new Date(a.createdAt).getTime() -
-              new Date(b.createdAt).getTime();
+          return Array.from(byId.values())
+            .sort((a, b) => {
+              const timeDifference =
+                new Date(a.createdAt).getTime() -
+                new Date(b.createdAt).getTime();
 
-            return (
-              timeDifference ||
-              a.orderId.localeCompare(b.orderId)
-            );
-          });
+              return (
+                timeDifference ||
+                a.orderId.localeCompare(b.orderId)
+              );
+            })
+            .slice(-MAX_TICKETS);
         });
 
         lastReceivedIdRef.current =
